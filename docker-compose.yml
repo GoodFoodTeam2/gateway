@@ -1,0 +1,35 @@
+name: goodfood-gateway
+
+services:
+  kong:
+    image: kong:3.9.1
+    environment:
+      # Mode sans base de données : toute la configuration vient de kong.yml
+      KONG_DATABASE: 'off'
+      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      # API d'administration désactivée : la configuration ne change que par kong.yml
+      KONG_ADMIN_LISTEN: 'off'
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      # Noms des microservices résolus par le DNS de Docker, gardés en cache 10 s au plus
+      # (au lieu de 600 s) : un conteneur recréé avec une autre adresse IP est vite retrouvé.
+      KONG_DNS_VALID_TTL: 10
+    volumes:
+      - ./kong.yml:/kong/kong.yml:ro
+    ports:
+      - '${KONG_PROXY_EXPOSED_PORT:-8000}:8000'
+    networks:
+      - goodfood
+    healthcheck:
+      test: ['CMD', 'kong', 'health']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+# Réseau partagé par les microservices GoodFood : chaque dépôt le déclare sous le même nom
+# et y rattache son API avec un alias (catalogue, order, delivery...). Créé par le premier
+# projet démarré, quel qu'il soit.
+networks:
+  goodfood:
+    name: goodfood
