@@ -10,8 +10,13 @@ services:
       KONG_PROXY_LISTEN: 0.0.0.0:8000
       # API d'administration désactivée : la configuration ne change que par kong.yml
       KONG_ADMIN_LISTEN: 'off'
-      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      # Journal des requêtes en JSON par le plugin file-log (kong.yml) : journal d'accès nginx
+      # désactivé pour ne pas écrire chaque requête deux fois.
+      KONG_PROXY_ACCESS_LOG: 'off'
       KONG_PROXY_ERROR_LOG: /dev/stderr
+      # En-têtes ajoutés aux réponses : seulement l'identifiant de requête. Pas de
+      # `Server: kong/3.9.1` ni de `Via` : la version de Kong n'est pas divulguée.
+      KONG_HEADERS: X-Kong-Request-Id
       # Noms des microservices résolus par le DNS de Docker, gardés en cache 10 s au plus
       # (au lieu de 600 s) : un conteneur recréé avec une autre adresse IP est vite retrouvé.
       KONG_DNS_VALID_TTL: 10

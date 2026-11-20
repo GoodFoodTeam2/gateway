@@ -5,7 +5,12 @@
 #   GET /delivery/v1/health  ->  http://delivery:3002/v1/health
 # Les microservices gardent donc leurs routes /v1/... sans rien changer.
 #
-# Validation : docker run --rm -v "$PWD/kong.yml:/kong.yml:ro" kong:3.9.1 kong config parse /kong.yml
+# Validation : docker run --rm -e KONG_DATABASE=off -v "$PWD/kong.yml:/kong.yml:ro" kong:3.9.1 kong config parse /kong.yml
+#
+# Routes sensibles (SCRUM-109) : les écritures (POST, PUT, PATCH, DELETE) de l'Auth et de la
+# Commande ont leur propre route, plus prioritaire que la route générale du service car elle
+# précise la méthode, et une limite de débit par adresse IP. Seuils provisoires, à revoir
+# avec les tests de charge (ENF-03).
 
 _format_version: '3.0'
 
@@ -18,6 +23,19 @@ services:
         paths:
           - /auth/
         strip_path: true
+      # Connexion, inscription, mot de passe : limite stricte contre les essais de mots de
+      # passe en masse.
+      - name: auth-writes
+        paths:
+          - /auth/
+        methods: [POST, PUT, PATCH, DELETE]
+        strip_path: true
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
 
   # Restaurants, carte et back-office (NestJS).
   - name: catalogue
@@ -36,6 +54,18 @@ services:
         paths:
           - /order/
         strip_path: true
+      # Création de commandes et paiement.
+      - name: order-writes
+        paths:
+          - /order/
+        methods: [POST, PUT, PATCH, DELETE]
+        strip_path: true
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 30
+              limit_by: ip
+              policy: local
 
   # Créneaux, livraisons et suivi (Rust).
   - name: delivery
@@ -76,5 +106,32 @@ plugins:
         - Accept
         - Authorization
         - Content-Type
+      # Lisibles par le front : identifiant de requête (à citer en cas de problème) et
+      # informations de limite de débit (attente avant un nouvel essai après un 429).
+      exposed_headers:
+        - X-Kong-Request-Id
+        - Retry-After
+        - RateLimit-Limit
+        - RateLimit-Remaining
+        - RateLimit-Reset
       credentials: false
       max_age: 3600
+
+  # Journal des requêtes (ENF-11) : une ligne JSON par requête sur la sortie standard du
+  # conteneur (route, service, statut, durées, IP, identifiant de requête request.id).
+  # Données sensibles retirées (ENF-05) : jeton, cookies et clé d'API ne sont jamais écrits.
+  # (Kong masque déjà Authorization en « REDACTED », mais écrit les cookies en clair.)
+  # Route et service réduits à leur nom (et non toute leur configuration) pour des lignes courtes.
+  - name: file-log
+    config:
+      path: /dev/stdout
+      custom_fields_by_lua:
+        route: local route = kong.router.get_route() return route and route.name
+        service: local service = kong.router.get_service() return service and service.name
+        workspace: return nil
+        workspace_name: return nil
+        tries: return nil
+        request.headers.authorization: return nil
+        request.headers.cookie: return nil
+        request.headers.x-api-key: return nil
+        response.headers.set-cookie: return nil

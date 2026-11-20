@@ -6,9 +6,10 @@ celle des microservices (SCRUM-108, exigences ENF-04 et ENF-08).
 
 > Conventions de branches, commits et PR : voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
-> ⚠️ **Projet en cours.** Disponible (SCRUM-108) : routage vers chaque microservice et CORS.
-> À venir (SCRUM-109) : vérification des jetons, rôles sur les routes d'administration,
-> limitation de débit et journalisation.
+> ⚠️ **Projet en cours.** Disponible : routage vers chaque microservice et CORS (SCRUM-108),
+> limitation de débit et journalisation des requêtes (SCRUM-109, première partie).
+> À venir (SCRUM-109, seconde partie, après le format des jetons fixé par l'Auth, SCRUM-93) :
+> vérification des jetons et rôles sur les routes d'administration.
 
 ## Stack
 
@@ -55,8 +56,64 @@ réponse.
 
 Méthodes `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` ; en-têtes `Accept`,
 `Authorization`, `Content-Type` ; pas de cookies (`credentials: false`, jeton `Bearer`).
+En-têtes de réponse lisibles par le front : `X-Kong-Request-Id`, `Retry-After`,
+`RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`.
 L'application mobile n'est pas concernée par le CORS. Les origines de production seront
 ajoutées dans `kong.yml` une fois les domaines connus.
+
+## Limite de débit
+
+Les écritures (`POST`, `PUT`, `PATCH`, `DELETE`) des routes sensibles ont leur propre route
+dans `kong.yml` (`auth-writes`, `order-writes`). Elle est prioritaire sur la route générale du
+service, car elle précise la méthode, et porte le plugin `rate-limiting`. Les lectures ne
+sont pas limitées.
+
+| Route          | Requêtes concernées                          | Limite (par adresse IP) | Raison |
+| -------------- | -------------------------------------------- | ----------------------- | ------ |
+| `auth-writes`  | écritures sous `/auth/` (connexion, inscription, mot de passe) | 10 par minute | essais de mots de passe en masse |
+| `order-writes` | écritures sous `/order/` (commande, paiement) | 30 par minute          | création abusive de commandes |
+
+Au-delà, Kong répond `429` sans appeler le microservice, avec `Retry-After` (secondes avant
+un nouvel essai) et le corps `{"message":"API rate limit exceeded","request_id":"..."}`.
+Chaque réponse limitée porte aussi `RateLimit-Limit`, `RateLimit-Remaining` et `RateLimit-Reset`.
+
+**Seuils provisoires**, à revoir avec les tests de charge (ENF-03). Points à régler avant la
+production :
+
+- **Adresse IP réelle** : derrière un répartiteur de charge, Kong voit l'adresse du répartiteur
+  et tous les clients partageraient le même compteur. Déclarer le répartiteur avec
+  `KONG_TRUSTED_IPS` et `KONG_REAL_IP_HEADER` (`X-Forwarded-For`). En local, toutes les
+  requêtes viennent de la passerelle Docker : elles partagent un même compteur.
+- **Plusieurs instances de Kong** : avec `policy: local`, chaque instance compte de son côté
+  (limite réelle = limite × nombre d'instances). Passer à `policy: redis` dans ce cas.
+- Des clients derrière une même adresse IP (réseau d'entreprise, opérateur mobile) partagent
+  la limite : à surveiller dans les journaux (`429`).
+
+## Journalisation
+
+Une ligne JSON par requête sur la sortie standard du conteneur Kong (plugin `file-log`), y
+compris pour les `404` hors routes et les `429` : `docker compose logs kong`. Le journal
+d'accès nginx est désactivé pour ne pas écrire chaque requête deux fois.
+
+```json
+{"route":"delivery","service":"delivery","client_ip":"192.168.65.1",
+ "request":{"id":"2a76...ca53","method":"GET","uri":"/delivery/v1/health","url":"...","querystring":{},
+            "headers":{"host":"...","user-agent":"...","accept":"*/*"},"size":197},
+ "upstream_uri":"/v1/health","upstream_status":"200","source":"upstream",
+ "response":{"status":200,"size":916,"headers":{...}},
+ "latencies":{"request":3,"kong":2,"proxy":1,"receive":0},"started_at":1795170332769}
+```
+
+- **Traçabilité (ENF-11)** : `request.id` est aussi envoyé au microservice et au client dans
+  l'en-tête `X-Kong-Request-Id`. Les microservices peuvent l'écrire dans leurs propres logs
+  pour relier les deux journaux ; un utilisateur peut le citer en cas de problème.
+- **Données sensibles (ENF-05)** : `Authorization`, `Cookie`, `X-Api-Key` et `Set-Cookie`
+  sont retirés du journal. (Kong masque déjà `Authorization` par défaut, mais écrit les
+  cookies en clair.) L'adresse IP du client reste journalisée (sécurité, limite de débit) :
+  durée de conservation à fixer avec l'hébergement.
+- `route` et `service` sont réduits à leur nom pour garder des lignes courtes.
+- Les réponses n'indiquent plus la version de Kong (`Server`, `Via`) : seul
+  `X-Kong-Request-Id` est ajouté (`KONG_HEADERS`).
 
 ## Prérequis
 
@@ -121,9 +178,17 @@ KEEP=1 ./tests/smoke.sh   # laisse l'environnement démarré pour déboguer
 Le script démarre Kong avec de faux microservices ([`tests/docker-compose.test.yml`](tests/docker-compose.test.yml),
 serveurs d'écho `traefik/whoami`) sur un réseau dédié (`goodfood-test`) et le port 18000
 (`KONG_TEST_PORT`) :
-il ne gêne pas un environnement de développement déjà lancé. Il vérifie le routage de chaque
-préfixe, la conservation du chemin et des paramètres, les `404`, la transmission des en-têtes,
-le CORS et la fermeture de l'API d'administration.
+il ne gêne pas un environnement de développement déjà lancé. Il vérifie :
+
+- le routage de chaque préfixe, la conservation du chemin et des paramètres, les `404` ;
+- la transmission des en-têtes et le CORS ;
+- les en-têtes des réponses (identifiant de requête, version de Kong non divulguée) ;
+- la limite de débit (écritures acceptées jusqu'à la limite, `429` au-delà, lectures libres) ;
+- le journal (une ligne par requête, sans jeton, cookie ni clé d'API) ;
+- la fermeture de l'API d'administration.
+
+Les tests de limite de débit envoient une quarantaine de requêtes dans la même minute ; s'il
+reste moins de 15 s dans la minute courante, le script attend la suivante.
 
 Validation seule de la configuration :
 
