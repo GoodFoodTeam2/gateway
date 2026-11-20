@@ -71,7 +71,16 @@ sont pas limitées.
 | Route          | Requêtes concernées                          | Limite (par adresse IP) | Raison |
 | -------------- | -------------------------------------------- | ----------------------- | ------ |
 | `auth-writes`  | écritures sous `/auth/` (connexion, inscription, mot de passe) | 10 par minute | essais de mots de passe en masse |
-| `order-writes` | écritures sous `/order/` (commande, paiement) | 30 par minute          | création abusive de commandes |
+| `order-writes` | écritures sous `/order/` (panier, commande, paiement) | 30 par minute | création abusive de commandes |
+
+**Exception : webhook de paiement.** `POST /order/v1/payments/webhook` (appelé par Stripe,
+sans jeton) a son propre service Kong, `order-payment-webhook`, sans limite de débit : Stripe
+envoie depuis quelques adresses seulement, et un `429` retarderait la confirmation des
+paiements. Seul ce chemin exact est concerné (expression régulière) : un sous-chemin reste
+limité. L'authenticité est garantie par la signature `Stripe-Signature`, vérifiée par la
+Commande sur le corps brut, que Kong transmet sans le modifier. En production, la route
+pourra être restreinte aux adresses IP publiées par Stripe (plugin `ip-restriction`).
+Tout nouveau webhook suit le même modèle (service dédié, chemin exact, tests).
 
 Au-delà, Kong répond `429` sans appeler le microservice, avec `Retry-After` (secondes avant
 un nouvel essai) et le corps `{"message":"API rate limit exceeded","request_id":"..."}`.
@@ -88,6 +97,8 @@ production :
   (limite réelle = limite × nombre d'instances). Passer à `policy: redis` dans ce cas.
 - Des clients derrière une même adresse IP (réseau d'entreprise, opérateur mobile) partagent
   la limite : à surveiller dans les journaux (`429`).
+- Le panier (`/order/v1/cart/...`) compte dans la limite de la Commande : seuil ou exclusion à
+  décider avec l'équipe Commande.
 
 ## Journalisation
 
@@ -184,10 +195,11 @@ il ne gêne pas un environnement de développement déjà lancé. Il vérifie :
 - la transmission des en-têtes et le CORS ;
 - les en-têtes des réponses (identifiant de requête, version de Kong non divulguée) ;
 - la limite de débit (écritures acceptées jusqu'à la limite, `429` au-delà, lectures libres) ;
+- le webhook de paiement (hors limite, en-têtes et corps transmis intacts, chemin exact) ;
 - le journal (une ligne par requête, sans jeton, cookie ni clé d'API) ;
 - la fermeture de l'API d'administration.
 
-Les tests de limite de débit envoient une quarantaine de requêtes dans la même minute ; s'il
+Les tests de limite de débit envoient une centaine de requêtes dans la même minute ; s'il
 reste moins de 15 s dans la minute courante, le script attend la suivante.
 
 Validation seule de la configuration :
