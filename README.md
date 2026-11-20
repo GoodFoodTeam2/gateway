@@ -6,6 +6,10 @@ celle des microservices (SCRUM-108, exigences ENF-04 et ENF-08).
 
 > Conventions de branches, commits et PR : voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
+> **Intégrer un repo à Kong** : une fiche par repo dans [docs/integration/](docs/integration/README.md)
+> (syntaxe des routes, réseau Docker, ports, en-têtes, limite de débit), à copier dans le repo
+> concerné sous `docs/API-GATEWAY.md`.
+
 > ⚠️ **Projet en cours.** Disponible : routage vers chaque microservice et CORS (SCRUM-108),
 > limitation de débit et journalisation des requêtes (SCRUM-109, première partie).
 > À venir (SCRUM-109, seconde partie, après le format des jetons fixé par l'Auth, SCRUM-93) :
@@ -151,6 +155,8 @@ L'API d'administration de Kong est désactivée (`KONG_ADMIN_LISTEN=off`) : la c
 change que par `kong.yml`, versionné dans ce dépôt.
 
 ## Réseau `goodfood` : brancher un microservice
+
+> Version détaillée, propre à chaque repo : [docs/integration/](docs/integration/README.md).
 
 Kong joint les microservices par leur nom sur le réseau Docker **`goodfood`**, partagé par
 tous les dépôts. Chaque dépôt le déclare sous le même nom : le premier projet démarré le

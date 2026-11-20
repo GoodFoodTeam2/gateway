@@ -47,3 +47,5 @@ rôles), qui dépend du format des jetons fixé par le service Auth (SCRUM-93).
 - Versions d'images figées (`kong:3.9.1`, `traefik/whoami:v1.11.0`), jamais `latest`.
 - Aucun secret dans le dépôt ; logs sans données personnelles ni jetons (ENF-05).
 - Un changement de préfixe ou de route casse les fronts : le signaler.
+- Fiches d'intégration des repos (`docs/integration/`) : les mettre à jour dans la même PR
+  que tout changement de `kong.yml` ou de port qui les concerne (route, limite, webhook, CORS).
