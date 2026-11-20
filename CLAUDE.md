@@ -6,15 +6,22 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 
 **API Gateway** de GoodFood : Kong Gateway 3.9 open source (`kong:3.9.1`), en mode sans base
 de données. Toute la configuration est dans [`kong.yml`](kong.yml) ; lancement, routes et
-réseau : [README.md](README.md). Fait : SCRUM-108 (routage, CORS). À faire : SCRUM-109
-(jetons, rôles, limitation de débit, journalisation), qui dépend du format des jetons fixé
-par le service Auth (SCRUM-93).
+réseau : [README.md](README.md). Fait : SCRUM-108 (routage, CORS), SCRUM-109 première
+partie (limitation de débit, journalisation). À faire : SCRUM-109 seconde partie (jetons,
+rôles), qui dépend du format des jetons fixé par le service Auth (SCRUM-93).
 
 - Un préfixe par microservice, retiré avant de transmettre (`strip_path: true`) :
   `/delivery/v1/health` → `delivery:3002/v1/health`. Les microservices ne changent pas leurs routes.
 - Microservices joints par leur alias sur le réseau Docker partagé `goodfood`, sur le port
   interne du conteneur.
 - CORS géré uniquement ici, jamais dans les microservices.
+- Routes sensibles : une route d'écriture dédiée (`methods`), prioritaire sur la route
+  générale du service, qui porte ses plugins (`rate-limiting` par IP). Les lectures restent
+  sur la route générale.
+- Journal JSON (`file-log`, sortie standard) : tout en-tête sensible ajouté (jeton, cookie,
+  clé) doit être retiré dans `custom_fields_by_lua` et vérifié dans `tests/smoke.sh`.
+- Dans `tests/smoke.sh`, pas de `printf ... | grep -q` ni de `| head` : avec `pipefail`, un
+  SIGPIPE fait échouer le pipeline même si la ligne est trouvée. Utiliser `grep ... <<<"$texte"`.
 - API d'administration désactivée : la configuration ne change que par `kong.yml`.
 - Les microservices vérifient encore eux-mêmes les jetons et les droits fins (un client ne
   voit que ses données, un franchisé que son restaurant) : Kong ne remplace pas ces contrôles.
