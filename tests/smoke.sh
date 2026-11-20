@@ -43,16 +43,22 @@ request() {
   response="$(curl -s -i --max-time 5 "$@" || true)"
 }
 
+# Pas de « printf ... | grep -q » ni de « | head » dans les vérifications : avec pipefail, la
+# commande qui écrit reçoit SIGPIPE quand grep ou head s'arrête avant la fin d'un long texte
+# (journal), et le pipeline échoue même si la ligne a été trouvée. Le texte est passé à grep
+# par une redirection (<<<), sans pipeline.
+
 # expect_status <description> <code attendu>
 expect_status() {
-  local status
-  status="$(printf '%s' "$response" | head -n 1 | awk '{print $2}')"
+  local first_line status
+  first_line="${response%%$'\n'*}"
+  status="$(awk '{print $2}' <<<"$first_line")"
   if [[ "$status" == "$2" ]]; then pass "$1"; else fail "$1" "statut attendu $2, reçu '${status}'"; fi
 }
 
 # expect_line <description> <regex> : une ligne de la réponse correspond (insensible à la casse)
 expect_line() {
-  if printf '%s' "$response" | tr -d '\r' | grep -q -i -E "$2"; then
+  if grep -q -i -E "$2" <<<"${response//$'\r'/}"; then
     pass "$1"
   else
     fail "$1" "aucune ligne ne correspond à : $2"
@@ -61,7 +67,7 @@ expect_line() {
 
 # expect_no_line <description> <regex>
 expect_no_line() {
-  if printf '%s' "$response" | tr -d '\r' | grep -q -i -E "$2"; then
+  if grep -q -i -E "$2" <<<"${response//$'\r'/}"; then
     fail "$1" "ligne inattendue : $2"
   else
     pass "$1"
@@ -124,6 +130,103 @@ expect_no_line "pas de cookies autorisés (Bearer uniquement)" "^Access-Control-
 
 request "${BASE}/catalogue/v1/restaurants" -H 'Origin: https://site-inconnu.example'
 expect_no_line "GET d'une origine inconnue : refusée" "${UNKNOWN_ORIGIN_ALLOWED}"
+
+echo "En-têtes des réponses"
+# En-têtes seuls : le corps des faux microservices recopie les en-têtes reçus (dont « Via »).
+request -D - -o /dev/null "${BASE}/delivery/v1/health"
+expect_line "identifiant de requête renvoyé (X-Kong-Request-Id)" "^X-Kong-Request-Id: [0-9a-f]{32}$"
+expect_no_line "version de Kong non divulguée (Server)" "^Server: .*kong"
+expect_no_line "version de Kong non divulguée (Via)" "^Via: "
+request -D - -o /dev/null "${BASE}/inconnu"
+expect_no_line "version de Kong non divulguée sur un 404 de Kong" "^(Server: .*kong|Via: )"
+
+echo "Limite de débit"
+# Fenêtres d'une minute calées sur l'horloge : on évite de commencer en fin de minute, où les
+# requêtes se répartiraient sur deux fenêtres (compteurs remis à zéro entre les deux).
+seconds="$(date +%S)"
+if ((10#$seconds > 45)); then
+  echo "  (attente de la minute suivante : $((60 - 10#$seconds)) s)"
+  sleep $((60 - 10#$seconds))
+fi
+
+# send_many <nombre> <curl args...> : statuts HTTP des requêtes, séparés par des espaces
+send_many() {
+  local count="$1" statuses=""
+  shift
+  for _ in $(seq 1 "$count"); do
+    statuses+="$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "$@" || true) "
+  done
+  printf '%s' "$statuses"
+}
+
+# expect_all <description> <statuts> <code attendu> : tous les statuts valent le code attendu
+expect_all() {
+  local status
+  for status in $2; do
+    if [[ "$status" != "$3" ]]; then
+      fail "$1" "statuts reçus : $2"
+      return
+    fi
+  done
+  pass "$1"
+}
+
+statuses="$(send_many 10 -X POST "${BASE}/auth/v1/login")"
+expect_all "Auth : 10 écritures par minute acceptées" "$statuses" 200
+request -X POST "${BASE}/auth/v1/login" -H 'Origin: http://localhost:5173'
+expect_status "Auth : 11e écriture de la minute refusée (429)" 429
+expect_line "429 : délai avant un nouvel essai (Retry-After)" "^Retry-After: [0-9]+$"
+expect_line "429 : limite indiquée (RateLimit-Limit)" "^RateLimit-Limit: 10$"
+expect_line "429 : en-têtes CORS présents (lisible par le front)" "^Access-Control-Allow-Origin: http://localhost:5173$"
+expect_no_line "429 : requête non transmise au microservice" "^Name: "
+request "${BASE}/auth/v1/me"
+expect_status "Auth : lectures non limitées pendant ce temps" 200
+
+statuses="$(send_many 30 -X POST "${BASE}/order/v1/orders")"
+expect_all "Commande : 30 écritures par minute acceptées" "$statuses" 200
+request -X POST "${BASE}/order/v1/orders"
+expect_status "Commande : 31e écriture de la minute refusée (429)" 429
+request -X PATCH "${BASE}/order/v1/orders/abc"
+expect_status "Commande : limite commune à toutes les écritures (PATCH)" 429
+request "${BASE}/order/v1/orders"
+expect_status "Commande : lectures non limitées" 200
+
+statuses="$(send_many 15 -X POST "${BASE}/delivery/v1/deliveries/abc/status")"
+expect_all "Livraison : écritures non limitées" "$statuses" 200
+
+echo "Journal des requêtes"
+# log_line <identifiant> : ligne du journal JSON de la requête (écrite de façon asynchrone)
+log_line() {
+  local line=""
+  for _ in $(seq 1 20); do
+    line="$("${COMPOSE[@]}" logs --no-log-prefix kong 2>/dev/null | grep -F "\"id\":\"$1\"" || true)"
+    [[ -n "$line" ]] && break
+    sleep 0.25
+  done
+  printf '%s' "$line"
+}
+
+request -D - -o /dev/null "${BASE}/delivery/v1/deliveries/abc?page=2" \
+  -H 'Authorization: Bearer jeton-secret-du-test' \
+  -H 'Cookie: session=cookie-secret-du-test' \
+  -H 'X-Api-Key: cle-secrete-du-test'
+request_id="$(printf '%s' "$response" | tr -d '\r' | sed -n 's/^X-Kong-Request-Id: //Ip')"
+response="$(log_line "$request_id")"
+expect_line "une ligne JSON par requête, avec son identifiant" "^\{.*\"id\":\"${request_id}\""
+expect_line "route journalisée par son nom" "\"route\":\"delivery\""
+expect_line "service journalisé par son nom" "\"service\":\"delivery\""
+expect_line "statut journalisé" "\"status\":200"
+expect_line "chemin transmis journalisé" "\"upstream_uri\":\"\\\\?/v1\\\\?/deliveries\\\\?/abc\?page=2\""
+expect_line "adresse IP du client journalisée" "\"client_ip\":\"[0-9a-f.:]+\""
+expect_no_line "en-tête Authorization retiré du journal (pas seulement masqué)" "\"authorization\":"
+expect_no_line "en-tête Cookie retiré du journal" "\"cookie\":"
+
+response="$("${COMPOSE[@]}" logs --no-log-prefix kong 2>/dev/null)"
+expect_no_line "jeton jamais journalisé (Authorization)" "jeton-secret-du-test"
+expect_no_line "cookies jamais journalisés" "cookie-secret-du-test"
+expect_no_line "clé d'API jamais journalisée" "cle-secrete-du-test"
+expect_line "429 journalisés avec leur route" "\"route\":\"auth-writes\".*\"status\":429|\"status\":429.*\"route\":\"auth-writes\""
+expect_line "requêtes sans route journalisées (404)" "\"uri\":\"\\\\?/inconnu\""
 
 echo "API d'administration de Kong désactivée"
 # Test de connexion TCP depuis le conteneur Kong (l'image n'a pas curl) : le port du proxy
