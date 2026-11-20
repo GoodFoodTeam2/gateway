@@ -194,6 +194,33 @@ expect_status "Commande : lectures non limitées" 200
 statuses="$(send_many 15 -X POST "${BASE}/delivery/v1/deliveries/abc/status")"
 expect_all "Livraison : écritures non limitées" "$statuses" 200
 
+echo "Webhook de paiement (Stripe) : hors limite de débit"
+# La limite des écritures de la Commande est épuisée à ce stade (tests ci-dessus) : le webhook
+# doit pourtant passer, et lui seul (chemin exact).
+body='{"id":"evt_test","type":"payment_intent.succeeded"}'
+request -X POST "${BASE}/order/v1/payments/webhook?source=test" \
+  -H 'Stripe-Signature: t=1700000000,v1=signature-de-test' \
+  -H 'Content-Type: application/json' \
+  --data-raw "$body"
+expect_status "webhook accepté malgré la limite des écritures épuisée" 200
+expect_line "webhook reçu par la Commande" "^Name: order$"
+expect_line "webhook transmis en /v1/payments/webhook (paramètres conservés)" "^POST /v1/payments/webhook\?source=test HTTP"
+expect_line "Stripe-Signature transmis tel quel" "^Stripe-Signature: t=1700000000,v1=signature-de-test$"
+expect_line "corps transmis sans modification (même taille)" "^Content-Length: ${#body}$"
+expect_no_line "pas d'en-têtes de limite de débit sur le webhook" "^RateLimit-"
+
+statuses="$(send_many 40 -X POST "${BASE}/order/v1/payments/webhook")"
+expect_all "webhook : 40 appels dans la minute acceptés" "$statuses" 200
+
+request -X POST "${BASE}/order/v1/payments/webhook/autre"
+expect_status "sous-chemin du webhook : limité comme les autres écritures" 429
+request -X POST "${BASE}/order/v1/payments/webhook/"
+expect_status "webhook avec / final : limité comme les autres écritures" 429
+request -X POST "${BASE}/order/v1/orders/abc/payments"
+expect_status "autre écriture de paiement (front) : toujours limitée" 429
+request "${BASE}/order/v1/payments/webhook"
+expect_status "GET sur le chemin du webhook : route générale de la Commande" 200
+
 echo "Journal des requêtes"
 # log_line <identifiant> : ligne du journal JSON de la requête (écrite de façon asynchrone)
 log_line() {

@@ -67,6 +67,22 @@ services:
               limit_by: ip
               policy: local
 
+  # Webhook de paiement de la Commande, appelé par Stripe (pas par les fronts), sans jeton.
+  # Service à part pour ne porter aucun plugin des routes d'écriture : pas de limite de débit
+  # (Stripe envoie depuis quelques adresses seulement, un 429 retarderait la confirmation des
+  # paiements) et, plus tard, pas de vérification de jeton. L'authenticité est garantie par la
+  # signature Stripe (Stripe-Signature), vérifiée par la Commande sur le corps brut, que Kong
+  # transmet sans le modifier.
+  # Chemin exact (expression régulière) : seul ce chemin échappe à la limite des écritures.
+  - name: order-payment-webhook
+    url: http://order:3000/v1/payments/webhook
+    routes:
+      - name: order-payment-webhook
+        paths:
+          - ~/order/v1/payments/webhook$
+        methods: [POST]
+        strip_path: true
+
   # Créneaux, livraisons et suivi (Rust).
   - name: delivery
     url: http://delivery:3002

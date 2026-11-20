@@ -18,6 +18,9 @@ rôles), qui dépend du format des jetons fixé par le service Auth (SCRUM-93).
 - Routes sensibles : une route d'écriture dédiée (`methods`), prioritaire sur la route
   générale du service, qui porte ses plugins (`rate-limiting` par IP). Les lectures restent
   sur la route générale.
+- Webhooks (appelés par un prestataire, sans jeton) : service Kong dédié avec un chemin exact
+  (`~/order/v1/payments/webhook$`), sans les plugins des routes d'écriture (limite de débit,
+  plus tard jetons). Modèle : `order-payment-webhook`.
 - Journal JSON (`file-log`, sortie standard) : tout en-tête sensible ajouté (jeton, cookie,
   clé) doit être retiré dans `custom_fields_by_lua` et vérifié dans `tests/smoke.sh`.
 - Dans `tests/smoke.sh`, pas de `printf ... | grep -q` ni de `| head` : avec `pipefail`, un
