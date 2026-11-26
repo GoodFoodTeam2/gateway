@@ -11,7 +11,8 @@ Les fronts n'appellent **que Kong**, jamais un microservice directement :
 
 - [ ] Une seule variable d'URL de base pointant sur Kong (exemples plus bas).
 - [ ] Préfixer chaque appel par le service visé (`/catalogue/v1/...`, `/order/v1/...`...).
-- [ ] Authentification par en-tête `Authorization: Bearer <jeton>` uniquement (pas de cookie).
+- [ ] Authentification par en-tête `Authorization: Bearer <jeton>` uniquement (pas de cookie, jamais dans l'URL).
+- [ ] Gérer le `401` (renouveler le jeton, sinon reconnexion) et le `403` (accès refusé).
 - [ ] Gérer le `429` (limite de débit) avec `Retry-After`.
 - [ ] Afficher `X-Kong-Request-Id` comme référence dans les messages d'erreur.
 - [ ] front-web : confirmer le port de développement (5174 proposé) à l'équipe gateway.
@@ -23,13 +24,34 @@ Les fronts n'appellent **que Kong**, jamais un microservice directement :
 
 | Service | Préfixe | Exemple |
 | --- | --- | --- |
-| Auth | `/auth/` | `POST /auth/v1/...` (routes à venir) |
+| Auth | `/auth/` | `POST /auth/api/auth/login`, `POST /auth/api/auth/refresh`, `POST /auth/api/auth/register` |
 | Catalogue | `/catalogue/` | `GET /catalogue/v1/restaurants/42`, `GET /catalogue/v1/back-office/restaurants` |
 | Commande | `/order/` | `POST /order/v1/cart/items`, `POST /order/v1/orders` |
 | Livraison | `/delivery/` | `GET /delivery/v1/restaurants/42/delivery-slots`, `GET /delivery/v1/orders/{id}/delivery` |
 | Reporting | `/reporting/` | routes à venir |
 
-Le Swagger de chaque service (`/docs`) donne ses routes `/v1/...` : il suffit d'y ajouter le préfixe.
+Le Swagger de chaque service (`/docs`, `/swagger` pour l'Auth) donne ses routes : il suffit d'y
+ajouter le préfixe. L'Auth utilise `/api/...` au lieu de `/v1/...`.
+
+## Jetons
+
+Le jeton d'accès (`accessToken` de `POST /auth/api/auth/login`, valable 15 minutes) va dans
+l'en-tête `Authorization: Bearer <jeton>` de chaque appel qui l'exige :
+
+| Appels | Jeton |
+| --- | --- |
+| connexion, inscription, renouvellement, mot de passe (`/auth/api/auth/...`) | non |
+| restaurants et carte (`/catalogue/...`), créneaux de livraison | non |
+| panier, commandes, paiement (`/order/...`), suivi de livraison (`/delivery/v1/deliveries/...`, `/delivery/v1/orders/...`) | oui, tout rôle |
+| back-offices (`/catalogue/v1/back-office/...`, `/order/v1/back-office/...`, `/delivery/v1/back-office/...`), statistiques (`/reporting/...`) | oui, `Franchise` ou `Admin` |
+| administration des comptes (`/auth/api/admin/...`) | oui, `Admin` |
+
+- Sur un `401` : renouveler le jeton une fois (`POST /auth/api/auth/refresh`), rejouer
+  l'appel, et en cas de nouvel échec renvoyer vers la connexion. Ne pas boucler.
+- Sur un `403` : l'utilisateur n'a pas le rôle requis. Message « Accès refusé », pas de
+  nouvel essai. Masquer dans l'interface ce que son rôle ne permet pas.
+- Le renouvellement est une écriture sous `/auth/` : il compte dans la limite de 10 par minute
+  et par adresse IP. Renouveler à l'expiration (ou sur `401`), pas à chaque appel.
 Une URL sans préfixe connu reçoit un `404` de Kong (`no Route matched with those values`).
 
 ## Configuration par front
@@ -71,6 +93,8 @@ l'origine `http://localhost:5173` est autorisée par Kong.
 
 | Statut | Cas | Corps | Conduite à tenir |
 | --- | --- | --- | --- |
+| `401` | jeton absent, expiré, invalide | `{"message":"Unauthorized"}`, `{"exp":"token expired"}`, `{"message":"Invalid signature"}`... | renouveler le jeton une fois, sinon reconnexion |
+| `403` | rôle non autorisé | `{"message":"Forbidden","request_id":"..."}` | message « Accès refusé », pas de nouvel essai |
 | `404` | préfixe inconnu | `{"message":"no Route matched with those values","request_id":"..."}` | erreur de développement : vérifier le préfixe |
 | `429` | limite de débit | `{"message":"API rate limit exceeded","request_id":"..."}` | message « Trop de tentatives, réessayez dans N s » (N = `Retry-After`), pas de nouvel essai automatique en boucle |
 | `502` / `503` | service arrêté ou injoignable | `{"message":"...","request_id":"..."}` | message « Service momentanément indisponible » |
@@ -78,9 +102,10 @@ l'origine `http://localhost:5173` est autorisée par Kong.
 Les erreurs métier des services gardent leur format : `{"statusCode","message","error"}`.
 
 **Limites actuelles** (provisoires) : écritures sous `/auth/` 10 par minute et par IP
-(connexion, inscription...), écritures du panier (`/order/v1/cart/...`) 120 par minute et
-par IP, autres écritures sous `/order/` (commande, paiement) 30 par minute et par IP. Les
-deux compteurs de la Commande sont séparés : remplir le panier n'empêche pas de commander.
+(connexion, inscription, renouvellement...), écritures du panier (`/order/v1/cart/...`) 120
+par minute et par utilisateur, autres écritures sous `/order/` (commande, paiement) 30 par
+minute et par utilisateur. Les deux compteurs de la Commande sont séparés : remplir le panier
+n'empêche pas de commander.
 
 ## En-têtes utiles
 
