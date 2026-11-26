@@ -45,8 +45,10 @@ Exemple : `feat(routage): exposer le microservice Livraison sous /delivery (SCRU
 Avant d'ouvrir une PR :
 
 ```bash
-docker run --rm -e KONG_DATABASE=off -v "$PWD/kong.yml:/kong.yml:ro" kong:3.9.1 kong config parse /kong.yml
-docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.10.0 tests/smoke.sh
+docker run --rm -e KONG_DATABASE=off -e KONG_PLUGINS=bundled,goodfood-jwt-claims \
+  -e 'KONG_LUA_PACKAGE_PATH=/kong/plugins/?.lua;;' -v "$PWD/plugins:/kong/plugins:ro" \
+  -v "$PWD/kong.yml:/kong.yml:ro" kong:3.9.1 kong config parse /kong.yml
+docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.10.0 tests/smoke.sh scripts/start-kong.sh
 ./tests/smoke.sh
 ```
 

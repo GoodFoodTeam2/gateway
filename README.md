@@ -10,10 +10,10 @@ celle des microservices (SCRUM-108, exigences ENF-04 et ENF-08).
 > (syntaxe des routes, réseau Docker, ports, en-têtes, limite de débit), à copier dans le repo
 > concerné sous `docs/API-GATEWAY.md`.
 
-> ⚠️ **Projet en cours.** Disponible : routage vers chaque microservice et CORS (SCRUM-108),
-> limitation de débit et journalisation des requêtes (SCRUM-109, première partie).
-> À venir (SCRUM-109, seconde partie, après le format des jetons fixé par l'Auth, SCRUM-93) :
-> vérification des jetons et rôles sur les routes d'administration.
+Fait : routage vers chaque microservice et CORS (SCRUM-108) ; vérification des jetons, routes
+d'administration réservées aux rôles autorisés, limitation de débit et journalisation des
+requêtes (SCRUM-109). Reste avant la production : domaines du CORS, adresse IP réelle derrière
+un répartiteur de charge, seuils issus des tests de charge (voir [Limite de débit](#limite-de-débit)).
 
 ## Stack
 
@@ -21,18 +21,21 @@ celle des microservices (SCRUM-108, exigences ENF-04 et ENF-08).
 | -------------- | ----------------------------------------------------------- |
 | API Gateway    | Kong Gateway 3.9 (open source), image `kong:3.9.1`          |
 | Configuration  | Déclarative, sans base de données : [`kong.yml`](kong.yml)  |
+| Jetons         | Plugin `jwt` de Kong + plugin maison [`goodfood-jwt-claims`](plugins/kong/plugins/goodfood-jwt-claims/handler.lua) (audience, rôle) |
+| Démarrage      | [`scripts/start-kong.sh`](scripts/start-kong.sh) : ajoute la clé de vérification des jetons, lue dans `.env` |
 | Environnement  | Docker Compose, réseau partagé `goodfood`                   |
-| Tests          | Script de bout en bout [`tests/smoke.sh`](tests/smoke.sh) (curl) |
+| Tests          | Script de bout en bout [`tests/smoke.sh`](tests/smoke.sh) (curl, openssl) |
 | CI             | GitHub Actions : validation de `kong.yml`, ShellCheck, tests |
 
 ## Routes
 
 Chaque microservice est exposé sous un préfixe, **retiré** par Kong avant de transmettre la
-requête : les microservices gardent leurs routes `/v1/...` sans rien changer.
+requête : les microservices gardent leurs routes (`/v1/...`, `/api/...` pour l'Auth) sans
+rien changer.
 
 | Préfixe       | Microservice           | Adresse sur le réseau `goodfood` | Exemple                                                     |
 | ------------- | ---------------------- | -------------------------------- | ----------------------------------------------------------- |
-| `/auth/`      | Authentification (C#)  | `auth:8080` (à confirmer)        | —                                                           |
+| `/auth/`      | Authentification (C#)  | `auth:8080`                      | `/auth/api/auth/login` → `auth:8080/api/auth/login`         |
 | `/catalogue/` | Catalogue (NestJS)     | `catalogue:3000`                 | `/catalogue/v1/restaurants/:id` → `catalogue:3000/v1/restaurants/:id` |
 | `/order/`     | Commande (NestJS)      | `order:3000`                     | `/order/v1/...` → `order:3000/v1/...`                       |
 | `/delivery/`  | Livraison (Rust)       | `delivery:3002`                  | `/delivery/v1/health` → `delivery:3002/v1/health`           |
@@ -44,8 +47,75 @@ requête : les microservices gardent leurs routes `/v1/...` sans rien changer.
   fragiles, et un microservice peut ajouter une route sans toucher à Kong.
 - Une requête sans préfixe connu reçoit un `404` de Kong (`no Route matched with those values`).
 - Kong transmet tel quel l'en-tête `Authorization` (les microservices vérifient encore le
-  jeton eux-mêmes) et ajoute les en-têtes `X-Forwarded-*` (dont `X-Forwarded-Prefix`).
+  jeton eux-mêmes) et ajoute les en-têtes `X-Forwarded-*`. `X-Forwarded-Prefix` vaut le chemin
+  retiré par Kong, plus long que le préfixe sur les routes dédiées (`/order/v1/cart/`...) : les
+  services utilisent leur préfixe public fixe (`/order/`) pour construire une URL absolue.
 - Microservice arrêté ou injoignable : Kong répond `502` ou `503`.
+
+## Jetons et rôles
+
+Les routes protégées exigent un jeton du service Auth dans l'en-tête
+`Authorization: Bearer <jeton>` : JWT signé en **HS256** avec la clé partagée de l'Auth
+(`JWT_SIGNING_KEY`), émetteur `iss = GoodFood.Auth`, audience `aud = GoodFood.Services`,
+claims `sub` (identifiant de l'utilisateur) et `role` (`Client`, `Franchise`, `Admin`,
+`InternalService`). Contrat fixé par l'Auth (SCRUM-93, README du repo `auth`).
+
+| Chemin                                            | Accès                                   |
+| ------------------------------------------------- | --------------------------------------- |
+| `/auth/api/admin/...`                             | `Admin`                                 |
+| `/auth/...` (inscription, connexion, renouvellement, mot de passe) | public                 |
+| `/catalogue/v1/back-office/...`                   | `Franchise`, `Admin`                    |
+| `/catalogue/...` (restaurants, carte)             | public                                  |
+| `/order/v1/back-office/...`                       | `Franchise`, `Admin`                    |
+| `/order/...` (panier, commandes, paiement)        | utilisateur connecté (tout rôle)        |
+| `/order/v1/health`, `POST /order/v1/payments/webhook` | public (webhook : signature Stripe) |
+| `/delivery/v1/back-office/...`                    | `Franchise`, `Admin`                    |
+| `/delivery/v1/deliveries/...`, `/delivery/v1/orders/...` | utilisateur connecté (tout rôle) |
+| `/delivery/...` (santé, créneaux de livraison)    | public                                  |
+| `/reporting/...`                                  | `Franchise`, `Admin`                    |
+| `/reporting/v1/health`                            | public                                  |
+
+Sur une route protégée, trois plugins s'enchaînent :
+
+1. `jwt` (Kong) : signature, émetteur et expiration (`exp`). Jeton absent, mal formé, signé
+   avec une autre clé ou un autre algorithme, expiré : `401`. Le jeton n'est lu que dans
+   `Authorization` (pas dans l'URL ni dans un cookie).
+2. `goodfood-jwt-claims` (plugin maison, [`plugins/`](plugins/kong/plugins/goodfood-jwt-claims/handler.lua)) :
+   audience et sujet (`401`), puis rôle (`403`). Le plugin `jwt` open source ne vérifie ni
+   l'un ni l'autre. Il écrit aussi `sub` dans l'en-tête interne `X-GoodFood-User-Id`, pour la
+   limite de débit par utilisateur.
+3. `rate-limiting` sur les routes d'écriture limitées. L'en-tête `X-GoodFood-User-Id` est
+   ensuite retiré (`request-transformer` global) : un microservice ne le reçoit jamais, même
+   envoyé par un client.
+
+Kong répond donc `401` avant `403`, et `403` avant `429` : un jeton refusé ne consomme pas la
+limite de débit. Les corps d'erreur : `{"message":"Unauthorized"}`, `{"message":"Invalid
+signature"}`, `{"exp":"token expired"}`... (plugin `jwt`), `{"message":"Invalid audience",
+"request_id":"..."}` ou `{"message":"Forbidden","request_id":"..."}` (plugin maison).
+
+- **Clé de vérification** : secret partagé avec l'Auth (HS256), dans `.env` (`JWT_SIGNING_KEY`,
+  même valeur que dans le repo `auth`), jamais dans le dépôt. Le plugin `jwt` ne sait pas lire
+  une variable d'environnement : [`scripts/start-kong.sh`](scripts/start-kong.sh) ajoute au
+  démarrage le consommateur `goodfood-auth` qui porte la clé à une copie de `kong.yml`. Kong
+  ne démarre pas sans clé (32 caractères au moins). Lancé sans le script, il refuse tous les
+  jetons.
+- **Partie protégée d'un service** (back-office...) : service Kong dédié, car `strip_path`
+  retire tout le chemin reconnu et l'URL du service le remet (`catalogue-back-office` →
+  `http://catalogue:3000/v1/back-office/`). Si le service parent a une route d'écriture, la
+  partie protégée a aussi la sienne : une route qui précise les méthodes passe avant une route
+  qui n'en précise pas, quelle que soit la longueur du chemin (sinon `PUT /auth/api/admin/...`
+  partirait sur `auth-writes`, publique).
+- **Casse** : ASP.NET Core et NestJS ignorent la casse des chemins. Les chemins protégés de
+  l'Auth, du Catalogue et de la Commande sont donc des expressions régulières insensibles à la
+  casse (`~/catalogue/(?i:v1/back-office)(/|$)`) : `/v1/Back-Office` ne passe pas par la route
+  publique. Les chemins détournés (`//`, `./`, `../`, `%2D`) sont normalisés par Kong avant le
+  routage (vérifié dans les tests).
+- **Rôle livreur** : absent de l'Auth (la Livraison attend `courier`). Les routes du livreur
+  sont pour l'instant ouvertes à tout utilisateur connecté ; la Livraison vérifie le rôle.
+- Kong ne remplace pas les contrôles des microservices : un client ne voit que ses données, un
+  franchisé que son restaurant (`restaurant_id`), vérifiés par chaque service.
+- `nbf` n'est pas vérifié : sans marge de tolérance dans Kong, un léger décalage d'horloge avec
+  l'Auth refuserait des jetons neufs.
 
 ## CORS
 
@@ -68,15 +138,24 @@ ajoutées dans `kong.yml` une fois les domaines connus.
 ## Limite de débit
 
 Les écritures (`POST`, `PUT`, `PATCH`, `DELETE`) des routes sensibles ont leur propre route
-dans `kong.yml` (`auth-writes`, `order-cart-writes`, `order-writes`). Elle est prioritaire sur la route générale du
-service, car elle précise la méthode, et porte le plugin `rate-limiting`. Les lectures ne
-sont pas limitées.
+dans `kong.yml` (`auth-writes`, `order-cart-writes`, `order-writes`). Elle est prioritaire sur
+la route générale du service, car elle précise la méthode, et porte le plugin `rate-limiting`.
+Les lectures ne sont pas limitées.
 
-| Route          | Requêtes concernées                          | Limite (par adresse IP) | Raison |
-| -------------- | -------------------------------------------- | ----------------------- | ------ |
-| `auth-writes`  | écritures sous `/auth/` (connexion, inscription, mot de passe) | 10 par minute | essais de mots de passe en masse |
-| `order-cart-writes` | écritures du panier (`/order/v1/cart`, `/order/v1/cart/...`) | 120 par minute | chaque écriture appelle le Catalogue |
-| `order-writes` | autres écritures sous `/order/` (commande, paiement) | 30 par minute | création abusive de commandes |
+| Route          | Requêtes concernées                          | Limite | Compteur | Raison |
+| -------------- | -------------------------------------------- | ------ | -------- | ------ |
+| `auth-writes`  | écritures sous `/auth/` (inscription, connexion, renouvellement, mot de passe) | 10 par minute | adresse IP (pas encore de jeton) | essais de mots de passe en masse |
+| `order-cart-writes` | écritures du panier (`/order/v1/cart`, `/order/v1/cart/...`) | 120 par minute | utilisateur (`sub`) | chaque écriture appelle le Catalogue |
+| `order-writes` | autres écritures sous `/order/` (commande, paiement) | 30 par minute | utilisateur (`sub`) | création abusive de commandes |
+
+**Par utilisateur** pour la Commande : le compteur suit le claim `sub` du jeton (en-tête
+interne `X-GoodFood-User-Id`, voir [Jetons et rôles](#jetons-et-rôles)), pas l'adresse IP. Des
+clients derrière une même adresse IP (réseau d'entreprise, opérateur mobile) ne se bloquent
+plus entre eux. Une écriture sans jeton reçoit un `401` avant toute limite.
+
+Non limités : les écritures du back-office (réservées aux franchisés et administrateurs ; un
+restaurant met à jour le statut de nombreuses commandes pendant le service), celles de la
+Livraison et l'administration de l'Auth (administrateurs).
 
 **Panier.** Un client qui remplit son panier enchaîne les écritures, et plusieurs clients
 peuvent partager une même adresse IP (réseau d'entreprise, opérateur mobile) : à 30 par
@@ -85,14 +164,12 @@ minute, ils seraient bloqués. Le panier n'est pas pour autant exclu de la limit
 Kong, `order-cart` : `strip_path` retire tout le chemin reconnu, l'URL du service
 (`http://order:3000/v1/cart`) le remet. Chemins exacts : `/order/v1/cart` et ses
 sous-chemins, pas `/order/v1/cartx`. Son compteur est séparé de celui de `order-writes`.
-Étape suivante (SCRUM-109, seconde partie) : une limite par utilisateur (claim `sub` du
-jeton) en plus de celle par IP.
 
 **Exception : webhook de paiement.** `POST /order/v1/payments/webhook` (appelé par Stripe,
-sans jeton) a son propre service Kong, `order-payment-webhook`, sans limite de débit : Stripe
+sans jeton) a son propre service Kong, `order-payment-webhook`, sans jeton ni limite de débit : Stripe
 envoie depuis quelques adresses seulement, et un `429` retarderait la confirmation des
-paiements. Seul ce chemin exact est concerné (expression régulière) : un sous-chemin reste
-limité. L'authenticité est garantie par la signature `Stripe-Signature`, vérifiée par la
+paiements. Seul ce chemin exact est concerné (expression régulière) : un sous-chemin exige
+un jeton et reste limité. L'authenticité est garantie par la signature `Stripe-Signature`, vérifiée par la
 Commande sur le corps brut, que Kong transmet sans le modifier. En production, la route
 pourra être restreinte aux adresses IP publiées par Stripe (plugin `ip-restriction`).
 Tout nouveau webhook suit le même modèle (service dédié, chemin exact, tests).
@@ -105,18 +182,18 @@ Chaque réponse limitée porte aussi `RateLimit-Limit`, `RateLimit-Remaining` et
 production :
 
 - **Adresse IP réelle** : derrière un répartiteur de charge, Kong voit l'adresse du répartiteur
-  et tous les clients partageraient le même compteur. Déclarer le répartiteur avec
+  et tous les clients partageraient le même compteur de l'Auth. Déclarer le répartiteur avec
   `KONG_TRUSTED_IPS` et `KONG_REAL_IP_HEADER` (`X-Forwarded-For`). En local, toutes les
   requêtes viennent de la passerelle Docker : elles partagent un même compteur.
 - **Plusieurs instances de Kong** : avec `policy: local`, chaque instance compte de son côté
   (limite réelle = limite × nombre d'instances). Passer à `policy: redis` dans ce cas.
-- Des clients derrière une même adresse IP (réseau d'entreprise, opérateur mobile) partagent
-  la limite : à surveiller dans les journaux (`429`).
+- Des clients derrière une même adresse IP partagent la limite de l'Auth (10 écritures par
+  minute, renouvellement du jeton compris) : à surveiller dans les journaux (`429`).
 
 ## Journalisation
 
 Une ligne JSON par requête sur la sortie standard du conteneur Kong (plugin `file-log`), y
-compris pour les `404` hors routes et les `429` : `docker compose logs kong`. Le journal
+compris pour les `404` hors routes, les `401`, `403` et `429` : `docker compose logs kong`. Le journal
 d'accès nginx est désactivé pour ne pas écrire chaque requête deux fois.
 
 ```json
@@ -133,7 +210,9 @@ d'accès nginx est désactivé pour ne pas écrire chaque requête deux fois.
   pour relier les deux journaux ; un utilisateur peut le citer en cas de problème.
 - **Données sensibles (ENF-05)** : `Authorization`, `Cookie`, `X-Api-Key` et `Set-Cookie`
   sont retirés du journal. (Kong masque déjà `Authorization` par défaut, mais écrit les
-  cookies en clair.) L'adresse IP du client reste journalisée (sécurité, limite de débit) :
+  cookies en clair.) L'identifiant de l'utilisateur (`sub`) n'est jamais écrit, ni le
+  consommateur Kong (toujours `goodfood-auth`). Un jeton placé par erreur dans l'URL (refusé)
+  y figurerait : ne jamais le mettre dans l'URL. L'adresse IP du client reste journalisée (sécurité, limite de débit) :
   durée de conservation à fixer avec l'hébergement.
 - `route` et `service` sont réduits à leur nom pour garder des lignes courtes.
 - Les réponses n'indiquent plus la version de Kong (`Server`, `Via`) : seul
@@ -142,13 +221,18 @@ d'accès nginx est désactivé pour ne pas écrire chaque requête deux fois.
 ## Prérequis
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) avec Docker Compose v2.
+- Pour les tests : `curl` et `openssl`.
 
 ## Démarrage
 
 ```bash
-cp .env.example .env     # une seule fois
+cp .env.example .env     # une seule fois, puis renseigner JWT_SIGNING_KEY
 docker compose up -d
 ```
+
+`JWT_SIGNING_KEY` : copier la valeur de `JWT_SIGNING_KEY` du `.env` du repo `auth` (clé de
+signature des jetons). Kong ne démarre pas sans elle ; avec une autre valeur, il refuse tous les
+jetons (`401`).
 
 Kong répond sur <http://localhost:8000> (`KONG_PROXY_EXPOSED_PORT`). Les microservices se
 lancent depuis leur propre dépôt, dans n'importe quel ordre :
@@ -158,7 +242,7 @@ curl http://localhost:8000/delivery/v1/health
 curl http://localhost:8000/catalogue/v1/restaurants/<id>
 ```
 
-Après une modification de `kong.yml` : `docker compose restart kong`.
+Après une modification de `kong.yml`, du plugin ou de la clé : `docker compose up -d --force-recreate kong`.
 
 L'API d'administration de Kong est désactivée (`KONG_ADMIN_LISTEN=off`) : la configuration ne
 change que par `kong.yml`, versionné dans ce dépôt.
@@ -209,19 +293,31 @@ il ne gêne pas un environnement de développement déjà lancé. Il vérifie :
 - le routage de chaque préfixe, la conservation du chemin et des paramètres, les `404` ;
 - la transmission des en-têtes et le CORS ;
 - les en-têtes des réponses (identifiant de requête, version de Kong non divulguée) ;
-- la limite de débit (écritures acceptées jusqu'à la limite, `429` au-delà, lectures libres) ;
+- les jetons : routes protégées sans jeton (`401`, non transmises), routes publiques, jetons
+  refusés avec leur motif (autre clé, autre algorithme, `none`, expiré, sans `exp`, émetteur ou
+  audience incorrects, sans `sub`, rôle modifié, jeton dans l'URL), jetons acceptés ;
+- les rôles sur chaque route d'administration (`403` non transmis, rôles autorisés acceptés) et
+  les chemins détournés (casse, `//`, `./`, `../`, encodage) ;
+- la limite de débit (écritures acceptées jusqu'à la limite, `429` au-delà, lectures libres,
+  compteur par utilisateur pour la Commande, en-tête interne non falsifiable) ;
 - le panier (seuil propre, compteur séparé de la Commande, chemin transmis intact, chemin exact) ;
-- le webhook de paiement (hors limite, en-têtes et corps transmis intacts, chemin exact) ;
-- le journal (une ligne par requête, sans jeton, cookie ni clé d'API) ;
-- la fermeture de l'API d'administration.
+- le webhook de paiement (sans jeton, hors limite, en-têtes et corps transmis intacts, chemin exact) ;
+- le journal (une ligne par requête, sans jeton, identifiant d'utilisateur, cookie, clé d'API ni
+  clé de signature) ;
+- la fermeture de l'API d'administration ;
+- le refus de démarrer sans clé de signature valide.
 
-Les tests de limite de débit envoient environ 250 requêtes dans la même minute ; s'il
+Les jetons de test sont signés par le script (openssl) avec une clé propre aux tests.
+
+Les tests de limite de débit envoient environ 260 requêtes dans la même minute ; s'il
 reste moins de 15 s dans la minute courante, le script attend la suivante.
 
 Validation seule de la configuration :
 
 ```bash
-docker run --rm -e KONG_DATABASE=off -v "$PWD/kong.yml:/kong.yml:ro" kong:3.9.1 kong config parse /kong.yml
+docker run --rm -e KONG_DATABASE=off -e KONG_PLUGINS=bundled,goodfood-jwt-claims \
+  -e 'KONG_LUA_PACKAGE_PATH=/kong/plugins/?.lua;;' -v "$PWD/plugins:/kong/plugins:ro" \
+  -v "$PWD/kong.yml:/kong.yml:ro" kong:3.9.1 kong config parse /kong.yml
 ```
 
 La CI ([`.github/workflows/workflow.yml`](.github/workflows/workflow.yml)) lance la validation,
