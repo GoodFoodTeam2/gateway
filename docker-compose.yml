@@ -3,11 +3,19 @@ name: goodfood-gateway
 services:
   kong:
     image: kong:3.9.1
+    # Ajoute à kong.yml la clé de vérification des jetons, puis lance Kong (voir le script).
+    entrypoint: ['bash', '/kong/scripts/start-kong.sh']
     environment:
-      # Mode sans base de données : toute la configuration vient de kong.yml
+      # Mode sans base de données : toute la configuration vient de kong.yml (copie complétée
+      # par scripts/start-kong.sh)
       KONG_DATABASE: 'off'
-      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
       KONG_PROXY_LISTEN: 0.0.0.0:8000
+      # Clé de signature des jetons du service Auth (HS256, secret partagé) : même valeur que
+      # JWT_SIGNING_KEY dans le .env du repo auth. Jamais dans le dépôt.
+      GOODFOOD_JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY doit être défini dans .env (même valeur que dans le repo auth)}
+      # Plugins de Kong + plugin maison goodfood-jwt-claims (audience et rôle des jetons)
+      KONG_PLUGINS: bundled,goodfood-jwt-claims
+      KONG_LUA_PACKAGE_PATH: /kong/plugins/?.lua;;
       # API d'administration désactivée : la configuration ne change que par kong.yml
       KONG_ADMIN_LISTEN: 'off'
       # Journal des requêtes en JSON par le plugin file-log (kong.yml) : journal d'accès nginx
@@ -22,6 +30,8 @@ services:
       KONG_DNS_VALID_TTL: 10
     volumes:
       - ./kong.yml:/kong/kong.yml:ro
+      - ./plugins:/kong/plugins:ro
+      - ./scripts:/kong/scripts:ro
     ports:
       - '${KONG_PROXY_EXPOSED_PORT:-8000}:8000'
     networks:
