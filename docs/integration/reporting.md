@@ -1,7 +1,7 @@
 # Intégration à l'API Gateway (Kong) — Reporting Data
 
 > À copier dans le repo `reporting` sous `docs/API-GATEWAY.md`. Fiche maintenue dans le repo
-> `GoodFoodTeam2/gateway` (`docs/integration/`), avec `kong.yml`. Dernière mise à jour : 20/11/2026.
+> `GoodFoodTeam2/gateway` (`docs/integration/`), avec `kong.yml`. Dernière mise à jour : 26/11/2026.
 
 Le microservice Reporting est exposé par Kong sous **`/reporting/`** : `http://localhost:8000/reporting/v1/...` → `http://reporting:8080/v1/...` (port à confirmer).
 
@@ -117,7 +117,8 @@ en-tête sensible (clé, jeton) doit être signalé à l'équipe gateway pour ê
 | Requêtes | Limite | Au-delà |
 | --- | --- | --- |
 | écritures (`POST`, `PUT`, `PATCH`, `DELETE`) sous `/auth/` | 10 / minute / adresse IP | `429` de Kong, sans appel au service |
-| écritures sous `/order/` | 30 / minute / adresse IP | idem |
+| écritures du panier (`/order/v1/cart`, `/order/v1/cart/...`) | 120 / minute / adresse IP | idem |
+| autres écritures sous `/order/` | 30 / minute / adresse IP | idem |
 | `POST /order/v1/payments/webhook` (Stripe) | non limité (route dédiée) | |
 | tout le reste | non limité | |
 

@@ -6,7 +6,7 @@ Docker, les ports, les en-têtes, la limite de débit.
 
 | Fiche | Repo(s) | État |
 | --- | --- | --- |
-| [order.md](order.md) | `order` | réseau à ajouter ; limite de débit du panier à régler avec la gateway |
+| [order.md](order.md) | `order` | réseau à ajouter ; panier sur une route dédiée (120 écritures par minute) |
 | [catalogue.md](catalogue.md) | `catalogue` | réseau à ajouter |
 | [delivery.md](delivery.md) | `delivery` | réseau fait (PR #7) ; logs et appel direct au Catalogue à faire |
 | [auth.md](auth.md) | `auth` | repo vide : à intégrer dès le premier `docker-compose.yml` ; format du jeton à fixer |

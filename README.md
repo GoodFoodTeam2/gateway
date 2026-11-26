@@ -68,14 +68,25 @@ ajoutées dans `kong.yml` une fois les domaines connus.
 ## Limite de débit
 
 Les écritures (`POST`, `PUT`, `PATCH`, `DELETE`) des routes sensibles ont leur propre route
-dans `kong.yml` (`auth-writes`, `order-writes`). Elle est prioritaire sur la route générale du
+dans `kong.yml` (`auth-writes`, `order-cart-writes`, `order-writes`). Elle est prioritaire sur la route générale du
 service, car elle précise la méthode, et porte le plugin `rate-limiting`. Les lectures ne
 sont pas limitées.
 
 | Route          | Requêtes concernées                          | Limite (par adresse IP) | Raison |
 | -------------- | -------------------------------------------- | ----------------------- | ------ |
 | `auth-writes`  | écritures sous `/auth/` (connexion, inscription, mot de passe) | 10 par minute | essais de mots de passe en masse |
-| `order-writes` | écritures sous `/order/` (panier, commande, paiement) | 30 par minute | création abusive de commandes |
+| `order-cart-writes` | écritures du panier (`/order/v1/cart`, `/order/v1/cart/...`) | 120 par minute | chaque écriture appelle le Catalogue |
+| `order-writes` | autres écritures sous `/order/` (commande, paiement) | 30 par minute | création abusive de commandes |
+
+**Panier.** Un client qui remplit son panier enchaîne les écritures, et plusieurs clients
+peuvent partager une même adresse IP (réseau d'entreprise, opérateur mobile) : à 30 par
+minute, ils seraient bloqués. Le panier n'est pas pour autant exclu de la limite, car chaque
+écriture appelle le Catalogue (décision prise avec l'équipe Commande). Il a son propre service
+Kong, `order-cart` : `strip_path` retire tout le chemin reconnu, l'URL du service
+(`http://order:3000/v1/cart`) le remet. Chemins exacts : `/order/v1/cart` et ses
+sous-chemins, pas `/order/v1/cartx`. Son compteur est séparé de celui de `order-writes`.
+Étape suivante (SCRUM-109, seconde partie) : une limite par utilisateur (claim `sub` du
+jeton) en plus de celle par IP.
 
 **Exception : webhook de paiement.** `POST /order/v1/payments/webhook` (appelé par Stripe,
 sans jeton) a son propre service Kong, `order-payment-webhook`, sans limite de débit : Stripe
@@ -101,8 +112,6 @@ production :
   (limite réelle = limite × nombre d'instances). Passer à `policy: redis` dans ce cas.
 - Des clients derrière une même adresse IP (réseau d'entreprise, opérateur mobile) partagent
   la limite : à surveiller dans les journaux (`429`).
-- Le panier (`/order/v1/cart/...`) compte dans la limite de la Commande : seuil ou exclusion à
-  décider avec l'équipe Commande.
 
 ## Journalisation
 
@@ -201,11 +210,12 @@ il ne gêne pas un environnement de développement déjà lancé. Il vérifie :
 - la transmission des en-têtes et le CORS ;
 - les en-têtes des réponses (identifiant de requête, version de Kong non divulguée) ;
 - la limite de débit (écritures acceptées jusqu'à la limite, `429` au-delà, lectures libres) ;
+- le panier (seuil propre, compteur séparé de la Commande, chemin transmis intact, chemin exact) ;
 - le webhook de paiement (hors limite, en-têtes et corps transmis intacts, chemin exact) ;
 - le journal (une ligne par requête, sans jeton, cookie ni clé d'API) ;
 - la fermeture de l'API d'administration.
 
-Les tests de limite de débit envoient une centaine de requêtes dans la même minute ; s'il
+Les tests de limite de débit envoient environ 250 requêtes dans la même minute ; s'il
 reste moins de 15 s dans la minute courante, le script attend la suivante.
 
 Validation seule de la configuration :

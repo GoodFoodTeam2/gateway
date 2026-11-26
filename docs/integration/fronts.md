@@ -2,7 +2,7 @@
 
 > À copier dans les repos `front-admin`, `front-web` et `front-mobile` sous
 > `docs/API-GATEWAY.md`. Fiche maintenue dans le repo `GoodFoodTeam2/gateway`
-> (`docs/integration/`), avec `kong.yml`. Dernière mise à jour : 20/11/2026.
+> (`docs/integration/`), avec `kong.yml`. Dernière mise à jour : 26/11/2026.
 
 Les fronts n'appellent **que Kong**, jamais un microservice directement :
 `http://localhost:8000` en développement.
@@ -78,7 +78,9 @@ l'origine `http://localhost:5173` est autorisée par Kong.
 Les erreurs métier des services gardent leur format : `{"statusCode","message","error"}`.
 
 **Limites actuelles** (provisoires) : écritures sous `/auth/` 10 par minute et par IP
-(connexion, inscription...), écritures sous `/order/` 30 par minute et par IP.
+(connexion, inscription...), écritures du panier (`/order/v1/cart/...`) 120 par minute et
+par IP, autres écritures sous `/order/` (commande, paiement) 30 par minute et par IP. Les
+deux compteurs de la Commande sont séparés : remplir le panier n'empêche pas de commander.
 
 ## En-têtes utiles
 

@@ -1,7 +1,7 @@
 # Intégration à l'API Gateway (Kong) — Commande
 
 > À copier dans le repo `order` sous `docs/API-GATEWAY.md`. Fiche maintenue dans le repo
-> `GoodFoodTeam2/gateway` (`docs/integration/`), avec `kong.yml`. Dernière mise à jour : 20/11/2026.
+> `GoodFoodTeam2/gateway` (`docs/integration/`), avec `kong.yml`. Dernière mise à jour : 26/11/2026.
 
 Le microservice Commande est exposé par Kong sous **`/order/`** : `http://localhost:8000/order/v1/...` → `http://order:3000/v1/...`.
 
@@ -10,7 +10,8 @@ Le microservice Commande est exposé par Kong sous **`/order/`** : `http://local
 - [ ] Ajouter le réseau `goodfood` (alias `order`) dans `docker-compose.yml` (bloc ci-dessous).
 - [ ] Vérifier que `enableCors` n'est pas activé (aujourd'hui : non activé, à garder ainsi).
 - [ ] Écrire `X-Kong-Request-Id` dans les logs de chaque requête.
-- [ ] Répondre à l'équipe gateway sur la limite de débit du panier (section suivante).
+- [x] Répondre à l'équipe gateway sur la limite de débit du panier (fait : route dédiée, section suivante).
+- [ ] Prévenir l'équipe gateway si une route du panier change de chemin (la route Kong porte le chemin `/v1/cart`).
 - [ ] README : section « Accès par Kong » (URL `http://localhost:8000/order/v1/...`).
 
 ## Points propres à la Commande
@@ -31,9 +32,21 @@ Le microservice Commande est exposé par Kong sous **`/order/`** : `http://local
 
 **Panier — `POST /v1/cart/items`, `PATCH` / `DELETE /v1/cart/items/:itemId`, `DELETE /v1/cart`**
 
-Ces écritures comptent dans la limite de 30 par minute et par IP. Un client qui remplit vite
-son panier, ou plusieurs clients derrière une même IP, peuvent l'atteindre. À décider avec
-l'équipe gateway : exclure `/v1/cart` de la limite, ou relever le seuil.
+Décision prise avec l'équipe Commande : le panier n'est pas exclu de la limite, parce que
+chaque écriture appelle le Catalogue, mais il a sa **propre route Kong** (service
+`order-cart`, route `order-cart-writes`) avec un seuil relevé :
+
+- écritures sur `/order/v1/cart` et `/order/v1/cart/...` : **120 par minute et par IP** ;
+- compteur séparé de celui des autres écritures (30 par minute) : remplir le panier ne
+  consomme pas la limite des commandes et paiements, et inversement ;
+- lectures du panier (`GET /order/v1/cart`) : non limitées ;
+- Kong transmet le chemin sans changement : `POST /order/v1/cart/items` arrive en
+  `POST /v1/cart/items`. Une nouvelle route sous `/v1/cart/...` est couverte sans rien
+  changer dans Kong ; un changement du chemin `/v1/cart` lui-même doit être signalé.
+
+Étape suivante (SCRUM-109, seconde partie) : quand Kong vérifiera les jetons, une limite par
+utilisateur (claim `sub`) s'ajoutera à celle par IP, pour ne plus pénaliser les clients
+derrière une IP partagée (entreprise, opérateur mobile).
 
 **Routes d'administration** : `/v1/back-office/orders/...` — déjà conformes à la règle 3.
 
@@ -128,7 +141,8 @@ en-tête sensible (clé, jeton) doit être signalé à l'équipe gateway pour ê
 | Requêtes | Limite | Au-delà |
 | --- | --- | --- |
 | écritures (`POST`, `PUT`, `PATCH`, `DELETE`) sous `/auth/` | 10 / minute / adresse IP | `429` de Kong, sans appel au service |
-| écritures sous `/order/` | 30 / minute / adresse IP | idem |
+| écritures du panier (`/order/v1/cart`, `/order/v1/cart/...`) | 120 / minute / adresse IP | idem |
+| autres écritures sous `/order/` | 30 / minute / adresse IP | idem |
 | `POST /order/v1/payments/webhook` (Stripe) | non limité (route dédiée) | |
 | tout le reste | non limité | |
 

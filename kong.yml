@@ -54,7 +54,7 @@ services:
         paths:
           - /order/
         strip_path: true
-      # Création de commandes et paiement.
+      # Création de commandes et paiement. Le panier a sa propre route (order-cart-writes).
       - name: order-writes
         paths:
           - /order/
@@ -64,6 +64,34 @@ services:
           - name: rate-limiting
             config:
               minute: 30
+              limit_by: ip
+              policy: local
+
+  # Écritures du panier de la Commande (ajout, modification, retrait d'articles, vidage).
+  # Un client qui remplit son panier enchaîne les écritures, et plusieurs clients peuvent
+  # partager une même adresse IP (entreprise, opérateur mobile) : la limite des écritures de
+  # la Commande (30 par minute) les bloquerait. Seuil relevé plutôt qu'exclusion complète,
+  # car chaque écriture du panier appelle le Catalogue (proposition de l'équipe Commande).
+  # Compteur distinct de celui de order-writes : le panier ne consomme pas la limite des
+  # commandes, et inversement.
+  # Service à part car strip_path retire tout le chemin reconnu (/order/v1/cart) : l'URL du
+  # service le remet. Chemins exacts : /order/v1/cart et ses sous-chemins, pas /order/v1/cartx.
+  # Les lectures du panier restent sur la route générale de la Commande.
+  # À la vérification des jetons (SCRUM-109, seconde partie) : ajouter ici le même plugin que
+  # sur la Commande, puis une limite par utilisateur (claim sub) en plus de celle par IP.
+  - name: order-cart
+    url: http://order:3000/v1/cart
+    routes:
+      - name: order-cart-writes
+        paths:
+          - ~/order/v1/cart$
+          - /order/v1/cart/
+        methods: [POST, PUT, PATCH, DELETE]
+        strip_path: true
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 120
               limit_by: ip
               policy: local
 

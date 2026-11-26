@@ -191,6 +191,35 @@ expect_status "Commande : limite commune à toutes les écritures (PATCH)" 429
 request "${BASE}/order/v1/orders"
 expect_status "Commande : lectures non limitées" 200
 
+echo "Panier : route dédiée, seuil relevé"
+# La limite des écritures de la Commande est épuisée à ce stade : le panier a son propre
+# compteur et passe quand même.
+request -X POST "${BASE}/order/v1/cart/items?source=test" -H 'Authorization: Bearer jeton.de.test'
+expect_status "panier : écriture acceptée malgré la limite de la Commande épuisée" 200
+expect_line "panier : reçu par la Commande" "^Name: order$"
+expect_line "panier : transmis en /v1/cart/items (paramètres conservés)" "^POST /v1/cart/items\?source=test HTTP"
+expect_line "panier : Authorization transmis tel quel" "^Authorization: Bearer jeton\.de\.test$"
+expect_line "panier : limite propre indiquée (RateLimit-Limit: 120)" "^RateLimit-Limit: 120$"
+request -X PATCH "${BASE}/order/v1/cart/items/abc"
+expect_line "panier : PATCH transmis en /v1/cart/items/abc" "^PATCH /v1/cart/items/abc HTTP"
+request -X DELETE "${BASE}/order/v1/cart"
+expect_line "panier : DELETE /order/v1/cart transmis en /v1/cart" "^DELETE /v1/cart HTTP"
+# 3 écritures du panier faites ci-dessus : 117 de plus atteignent la limite de 120.
+statuses="$(send_many 117 -X POST "${BASE}/order/v1/cart/items")"
+expect_all "panier : 120 écritures par minute acceptées" "$statuses" 200
+request -X POST "${BASE}/order/v1/cart/items"
+expect_status "panier : 121e écriture de la minute refusée (429)" 429
+expect_line "panier 429 : délai avant un nouvel essai (Retry-After)" "^Retry-After: [0-9]+$"
+expect_no_line "panier 429 : requête non transmise au microservice" "^Name: "
+request -X DELETE "${BASE}/order/v1/cart/items/abc"
+expect_status "panier : limite commune à toutes les écritures du panier (DELETE)" 429
+request "${BASE}/order/v1/cart"
+expect_status "panier : lectures non limitées" 200
+expect_line "panier : lecture transmise en /v1/cart" "^GET /v1/cart HTTP"
+request -X POST "${BASE}/order/v1/cartx"
+expect_status "/order/v1/cartx : hors panier, limite de la Commande (429)" 429
+expect_line "/order/v1/cartx : limite de la Commande (RateLimit-Limit: 30)" "^RateLimit-Limit: 30$"
+
 statuses="$(send_many 15 -X POST "${BASE}/delivery/v1/deliveries/abc/status")"
 expect_all "Livraison : écritures non limitées" "$statuses" 200
 

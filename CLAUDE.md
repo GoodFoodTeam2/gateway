@@ -18,6 +18,11 @@ rôles), qui dépend du format des jetons fixé par le service Auth (SCRUM-93).
 - Routes sensibles : une route d'écriture dédiée (`methods`), prioritaire sur la route
   générale du service, qui porte ses plugins (`rate-limiting` par IP). Les lectures restent
   sur la route générale.
+- Sous-ensemble d'un service avec un autre seuil : service Kong dédié dont l'URL remet le
+  chemin retiré par `strip_path` (`http://order:3000/v1/cart`), chemins `~/order/v1/cart$` et
+  `/order/v1/cart/` (pas `/order/v1/cartx`). Modèle : `order-cart` (120 écritures par minute,
+  compteur séparé de `order-writes`). Tout plugin ajouté plus tard au service `order`
+  (vérification des jetons) doit aussi l'être sur `order-cart`.
 - Webhooks (appelés par un prestataire, sans jeton) : service Kong dédié avec un chemin exact
   (`~/order/v1/payments/webhook$`), sans les plugins des routes d'écriture (limite de débit,
   plus tard jetons). Modèle : `order-payment-webhook`.
