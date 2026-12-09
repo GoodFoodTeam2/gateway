@@ -10,6 +10,8 @@ Le microservice Livraison est exposé par Kong sous **`/delivery/`** : `http://l
 - [x] Réseau `goodfood` (alias `delivery`) dans `docker-compose.yml` (PR #7, fusionnée).
 - [x] Pas de CORS dans le service ; README, `docs/ARCHITECTURE.md` et `CLAUDE.md` à jour.
 - [x] Écrire `X-Kong-Request-Id` dans les logs de chaque requête (champ `request_id` du span, PR #10).
+- [x] Transmettre `X-Kong-Request-Id` au Catalogue lors de la lecture d'un restaurant (PR #16) :
+  une requête se suit de Kong à la Livraison puis au Catalogue.
 - [x] Catalogue joint sur le réseau `goodfood` : `CATALOGUE_URL_FROM_DOCKER=http://catalogue:3000` par défaut (PR #14).
 - [x] Routes du franchisé (SCRUM-105) sous `/v1/back-office/...`.
 - [x] Vérification des jetons alignée sur le contrat de l'Auth (HS256, `JWT_SIGNING_KEY`,
