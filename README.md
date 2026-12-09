@@ -58,7 +58,7 @@ Les routes protégées exigent un jeton du service Auth dans l'en-tête
 `Authorization: Bearer <jeton>` : JWT signé en **HS256** avec la clé partagée de l'Auth
 (`JWT_SIGNING_KEY`), émetteur `iss = GoodFood.Auth`, audience `aud = GoodFood.Services`,
 claims `sub` (identifiant de l'utilisateur) et `role` (`Client`, `Franchise`, `Admin`,
-`InternalService`). Contrat fixé par l'Auth (SCRUM-93, README du repo `auth`).
+`Courier`, `InternalService`). Contrat fixé par l'Auth (SCRUM-93, README du repo `auth`).
 
 | Chemin                                            | Accès                                   |
 | ------------------------------------------------- | --------------------------------------- |
@@ -110,8 +110,8 @@ signature"}`, `{"exp":"token expired"}`... (plugin `jwt`), `{"message":"Invalid 
   casse (`~/catalogue/(?i:v1/back-office)(/|$)`) : `/v1/Back-Office` ne passe pas par la route
   publique. Les chemins détournés (`//`, `./`, `../`, `%2D`) sont normalisés par Kong avant le
   routage (vérifié dans les tests).
-- **Rôle livreur** : absent de l'Auth (la Livraison attend `courier`). Les routes du livreur
-  sont pour l'instant ouvertes à tout utilisateur connecté ; la Livraison vérifie le rôle.
+- **Rôle livreur** : `Courier` (Auth, PR GoodFoodTeam2/auth#1). Les routes du livreur sont
+  ouvertes à tout utilisateur connecté ; la Livraison vérifie le rôle.
 - Kong ne remplace pas les contrôles des microservices : un client ne voit que ses données, un
   franchisé que son restaurant (`restaurant_id`), vérifiés par chaque service.
 - `nbf` n'est pas vérifié : sans marge de tolérance dans Kong, un léger décalage d'horloge avec

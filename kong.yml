@@ -227,8 +227,8 @@ services:
           - /delivery/
         strip_path: true
 
-  # Suivi et statut d'une livraison : utilisateur connecté, tout rôle. Le rôle livreur
-  # n'existe pas encore dans l'Auth ; la Livraison vérifie qui peut faire quoi.
+  # Suivi, statut et position d'une livraison : utilisateur connecté, tout rôle (dont le
+  # livreur, Courier). La Livraison vérifie qui peut faire quoi.
   - name: delivery-deliveries
     url: http://delivery:3002/v1/deliveries/
     plugins:

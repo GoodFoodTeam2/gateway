@@ -9,7 +9,7 @@ de données. Toute la configuration est dans [`kong.yml`](kong.yml) ; lancement,
 réseau : [README.md](README.md). Fait : SCRUM-108 (routage, CORS), SCRUM-109 (jetons, rôles,
 limitation de débit, journalisation). Format des jetons fixé par l'Auth (SCRUM-93) : JWT HS256,
 `iss` `GoodFood.Auth`, `aud` `GoodFood.Services`, `sub`, `role` (`Client`, `Franchise`, `Admin`,
-`InternalService`), `restaurant_id` pour un franchisé.
+`Courier`, `InternalService`), `restaurant_id` pour un franchisé.
 
 - Un préfixe par microservice, retiré avant de transmettre (`strip_path: true`) :
   `/delivery/v1/health` → `delivery:3002/v1/health`. Les microservices ne changent pas leurs routes.
