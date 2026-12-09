@@ -122,6 +122,7 @@ CLIENT="$(token "$CLIENT_ID" Client)"
 OTHER_CLIENT="$(token 33333333-3333-4333-8333-333333333333 Client)"
 FRANCHISE="$(token 22222222-2222-4222-8222-222222222222 Franchise ',"restaurant_id":"44444444-4444-4444-8444-444444444444"')"
 ADMIN="$(token 55555555-5555-4555-8555-555555555555 Admin)"
+COURIER="$(token 88888888-8888-4888-8888-888888888888 Courier)"
 
 echo "Démarrage de Kong et des faux microservices..."
 if ! startup="$("${COMPOSE[@]}" up -d --wait --quiet-pull 2>&1)"; then
@@ -318,6 +319,36 @@ expect_no_line "back-office Commande : écritures non limitées" "^RateLimit-"
 expect_role "back-office Livraison, client" 403 "$CLIENT" "${BASE}/delivery/v1/back-office/restaurants/abc/deliveries"
 expect_role "back-office Livraison, franchisé" 200 "$FRANCHISE" -X PUT "${BASE}/delivery/v1/back-office/restaurants/abc/deliveries/def/courier"
 expect_line "back-office Livraison : transmis tel quel" "^PUT /v1/back-office/restaurants/abc/deliveries/def/courier HTTP"
+echo "Rôles : routes du livreur"
+for path in /delivery/v1/deliveries/available /delivery/v1/deliveries/mine; do
+  request "${BASE}${path}"
+  expect_status "${path} sans jeton : 401" 401
+  expect_no_line "${path} sans jeton : non transmis" "^Name: "
+  expect_role "${path}, client" 403 "$CLIENT" "${BASE}${path}"
+  expect_role "${path}, franchisé" 403 "$FRANCHISE" "${BASE}${path}"
+  expect_role "${path}, administrateur" 403 "$ADMIN" "${BASE}${path}"
+done
+expect_role "livraisons disponibles, livreur" 200 "$COURIER" "${BASE}/delivery/v1/deliveries/available?restaurantId=abc&page=2"
+expect_line "livraisons disponibles : transmis en /v1/deliveries/available (paramètres conservés)" "^GET /v1/deliveries/available\?restaurantId=abc&page=2 HTTP"
+expect_line "livraisons disponibles : reçu par la Livraison" "^Name: delivery$"
+expect_role "mes livraisons, livreur" 200 "$COURIER" "${BASE}/delivery/v1/deliveries/mine"
+expect_line "mes livraisons : transmis en /v1/deliveries/mine" "^GET /v1/deliveries/mine HTTP"
+# Variantes (barre finale, casse, suffixe) : route générale, la Livraison répond 404.
+expect_role "livraisons disponibles avec barre finale : route générale" 200 "$CLIENT" "${BASE}/delivery/v1/deliveries/available/"
+expect_line "barre finale : transmis tel quel" "^GET /v1/deliveries/available/ HTTP"
+expect_role "livraisons disponibles, casse différente : route générale" 200 "$CLIENT" "${BASE}/delivery/v1/deliveries/Available"
+expect_role "suffixe après mine : route générale" 200 "$CLIENT" "${BASE}/delivery/v1/deliveries/minex"
+expect_line "suffixe après mine : transmis tel quel" "^GET /v1/deliveries/minex HTTP"
+# Chemins détournés, normalisés par Kong avant le routage : réservés au livreur.
+expect_role "chemin détourné (//) vers mes livraisons, client" 403 "$CLIENT" --path-as-is "${BASE}/delivery/v1//deliveries/mine"
+expect_role "chemin détourné (../) vers mes livraisons, client" 403 "$CLIENT" --path-as-is "${BASE}/delivery/v1/deliveries/x/../mine"
+expect_role "chemin encodé (%6D) vers mes livraisons, client" 403 "$CLIENT" "${BASE}/delivery/v1/deliveries/%6Dine"
+# Réservation : route générale, rôle vérifié par la Livraison.
+expect_role "réservation, livreur" 200 "$COURIER" -X POST "${BASE}/delivery/v1/deliveries/abc/claim"
+expect_line "réservation : transmis tel quel" "^POST /v1/deliveries/abc/claim HTTP"
+expect_role "désistement, livreur" 200 "$COURIER" -X DELETE "${BASE}/delivery/v1/deliveries/abc/claim"
+expect_line "désistement : transmis tel quel" "^DELETE /v1/deliveries/abc/claim HTTP"
+
 expect_role "Reporting, client" 403 "$CLIENT" "${BASE}/reporting/v1/statistics"
 expect_role "Reporting, franchisé" 200 "$FRANCHISE" "${BASE}/reporting/v1/statistics"
 expect_line "Reporting : transmis en /v1/statistics" "^GET /v1/statistics HTTP"

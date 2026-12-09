@@ -227,8 +227,8 @@ services:
           - /delivery/
         strip_path: true
 
-  # Suivi, statut et position d'une livraison : utilisateur connecté, tout rôle (dont le
-  # livreur, Courier). La Livraison vérifie qui peut faire quoi.
+  # Suivi, statut, position et réservation d'une livraison : utilisateur connecté, tout rôle
+  # (dont le livreur, Courier). La Livraison vérifie qui peut faire quoi.
   - name: delivery-deliveries
     url: http://delivery:3002/v1/deliveries/
     plugins:
@@ -238,6 +238,38 @@ services:
       - name: delivery-deliveries
         paths:
           - /delivery/v1/deliveries/
+        strip_path: true
+
+  # Livraisons proposées aux livreurs et livraisons réservées par le livreur : rôle Courier
+  # seulement (un client n'y voit jamais les commandes des autres). Chemins exacts : Axum
+  # respecte la casse et la barre finale, toute variante part sur delivery-deliveries et
+  # reçoit un 404 de la Livraison. La réservation (/v1/deliveries/{id}/claim) reste sur
+  # delivery-deliveries : son identifiant au milieu du chemin ne peut pas être retiré par
+  # strip_path ; la Livraison la refuse à tout autre rôle que Courier (403).
+  - name: delivery-available
+    url: http://delivery:3002/v1/deliveries/available
+    plugins:
+      - *jwt
+      - &courier_only
+        name: goodfood-jwt-claims
+        config:
+          audience: GoodFood.Services
+          allowed_roles: [Courier]
+    routes:
+      - name: delivery-available
+        paths:
+          - ~/delivery/v1/deliveries/available$
+        strip_path: true
+
+  - name: delivery-mine
+    url: http://delivery:3002/v1/deliveries/mine
+    plugins:
+      - *jwt
+      - *courier_only
+    routes:
+      - name: delivery-mine
+        paths:
+          - ~/delivery/v1/deliveries/mine$
         strip_path: true
 
   # Livraison d'une commande : utilisateur connecté, tout rôle.

@@ -70,6 +70,7 @@ claims `sub` (identifiant de l'utilisateur) et `role` (`Client`, `Franchise`, `A
 | `/order/...` (panier, commandes, paiement)        | utilisateur connecté (tout rôle)        |
 | `/order/v1/health`, `POST /order/v1/payments/webhook` | public (webhook : signature Stripe) |
 | `/delivery/v1/back-office/...`                    | `Franchise`, `Admin`                    |
+| `/delivery/v1/deliveries/available`, `/delivery/v1/deliveries/mine` | `Courier` |
 | `/delivery/v1/deliveries/...`, `/delivery/v1/orders/...` | utilisateur connecté (tout rôle) |
 | `/delivery/...` (santé, créneaux de livraison)    | public                                  |
 | `/reporting/...`                                  | `Franchise`, `Admin`                    |
@@ -110,8 +111,12 @@ signature"}`, `{"exp":"token expired"}`... (plugin `jwt`), `{"message":"Invalid 
   casse (`~/catalogue/(?i:v1/back-office)(/|$)`) : `/v1/Back-Office` ne passe pas par la route
   publique. Les chemins détournés (`//`, `./`, `../`, `%2D`) sont normalisés par Kong avant le
   routage (vérifié dans les tests).
-- **Rôle livreur** : `Courier` (Auth, PR GoodFoodTeam2/auth#1). Les routes du livreur sont
-  ouvertes à tout utilisateur connecté ; la Livraison vérifie le rôle.
+- **Rôle livreur** : `Courier` (Auth, PR GoodFoodTeam2/auth#1). Les livraisons proposées
+  (`/delivery/v1/deliveries/available`) et réservées (`/delivery/v1/deliveries/mine`) sont
+  réservées par Kong au rôle `Courier` (chemins exacts : Axum respecte la casse et la barre
+  finale). La réservation (`/delivery/v1/deliveries/{id}/claim`), le statut et la position
+  restent ouverts à tout utilisateur connecté : l'identifiant au milieu du chemin empêche un
+  service Kong dédié, et la Livraison refuse les autres rôles.
 - Kong ne remplace pas les contrôles des microservices : un client ne voit que ses données, un
   franchisé que son restaurant (`restaurant_id`), vérifiés par chaque service.
 - `nbf` n'est pas vérifié : sans marge de tolérance dans Kong, un léger décalage d'horloge avec
