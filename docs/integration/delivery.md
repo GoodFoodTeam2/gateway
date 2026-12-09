@@ -9,12 +9,11 @@ Le microservice Livraison est exposé par Kong sous **`/delivery/`** : `http://l
 
 - [x] Réseau `goodfood` (alias `delivery`) dans `docker-compose.yml` (PR #7, fusionnée).
 - [x] Pas de CORS dans le service ; README, `docs/ARCHITECTURE.md` et `CLAUDE.md` à jour.
-- [ ] Écrire `X-Kong-Request-Id` dans les logs de chaque requête (champ du span `tracing`).
+- [x] Écrire `X-Kong-Request-Id` dans les logs de chaque requête (champ `request_id` du span, PR #10).
 - [ ] Une fois le Catalogue sur le réseau `goodfood` : `CATALOGUE_URL_FROM_DOCKER=http://catalogue:3000` au lieu de `host.docker.internal:3000`.
 - [x] Routes du franchisé (SCRUM-105) sous `/v1/back-office/...`.
-- [ ] Aligner la vérification des jetons sur le contrat de l'Auth (section « Jetons et rôles ») :
-  aujourd'hui RS256 et rôles `franchisee` / `courier`, alors que l'Auth émet du HS256 avec
-  `Franchise`, sans rôle livreur (`src/auth.rs`).
+- [x] Vérification des jetons alignée sur le contrat de l'Auth (HS256, `JWT_SIGNING_KEY`,
+  `iss`, `aud`, rôles `Client`, `Franchise`, `Admin`, `Courier`) : PR #11.
 - [ ] Une nouvelle route publique, ou une route sous un nouveau chemin protégé, doit être
   signalée à l'équipe gateway (Kong protège la Livraison chemin par chemin).
 
@@ -23,8 +22,8 @@ Le microservice Livraison est exposé par Kong sous **`/delivery/`** : `http://l
 - **Routes publiques** : `GET /v1/restaurants/{id}/delivery-slots` (pas de jeton) et
   `GET /v1/health`. Via Kong : `/delivery/v1/restaurants/{id}/delivery-slots`.
 - **Jeton exigé par Kong** (tout rôle) : `/v1/deliveries/...` (suivi, statut) et
-  `/v1/orders/...` (livraison d'une commande). Le rôle livreur n'existant pas dans l'Auth, la
-  Livraison vérifie seule qui peut changer un statut.
+  `/v1/orders/...` (livraison d'une commande). Kong ne filtre pas le rôle : la Livraison
+  vérifie seule qui peut changer un statut ou envoyer une position (livreur `Courier`).
 - **Routes du franchisé** (`/v1/back-office/restaurants/{id}/deliveries/...`) : réservées par
   Kong aux rôles `Franchise` et `Admin`.
 - Pas de limite de débit sur la Livraison.
@@ -125,7 +124,7 @@ en-tête sensible (clé, jeton) doit être signalé à l'équipe gateway pour ê
 
 Kong vérifie les jetons du service Auth à l'entrée des routes protégées : JWT **HS256** signé
 avec la clé partagée de l'Auth, `iss` = `GoodFood.Auth`, `aud` = `GoodFood.Services`, `exp`,
-`sub` et `role` (`Client`, `Franchise`, `Admin`, `InternalService`), plus `restaurant_id` pour
+`sub` et `role` (`Client`, `Franchise`, `Admin`, `Courier`, `InternalService`), plus `restaurant_id` pour
 un franchisé. Jeton absent ou refusé : `401` ; rôle non autorisé : `403`. Dans les deux cas,
 la requête n'arrive pas au service.
 
@@ -148,8 +147,8 @@ la requête n'arrive pas au service.
   franchisé que son restaurant, `restaurant_id`) : Kong ne les connaît pas.
 - Noms des rôles et des claims : ceux de l'Auth, à l'identique (`Franchise`, pas
   `franchisee` ; `restaurant_id`, pas `restaurantIds`).
-- Le rôle livreur n'existe pas encore dans l'Auth : les routes du livreur sont ouvertes à tout
-  utilisateur connecté, le service vérifie le rôle.
+- Rôle livreur : `Courier` (Auth, PR GoodFoodTeam2/auth#1). Les routes du livreur sont ouvertes
+  à tout utilisateur connecté ; la Livraison vérifie le rôle.
 - Une route d'administration hors du chemin protégé, ou une partie publique dans un service
   protégé (autre que la santé), demande une modification de Kong : prévenir l'équipe gateway.
 

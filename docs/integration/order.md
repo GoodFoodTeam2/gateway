@@ -155,7 +155,7 @@ en-tête sensible (clé, jeton) doit être signalé à l'équipe gateway pour ê
 
 Kong vérifie les jetons du service Auth à l'entrée des routes protégées : JWT **HS256** signé
 avec la clé partagée de l'Auth, `iss` = `GoodFood.Auth`, `aud` = `GoodFood.Services`, `exp`,
-`sub` et `role` (`Client`, `Franchise`, `Admin`, `InternalService`), plus `restaurant_id` pour
+`sub` et `role` (`Client`, `Franchise`, `Admin`, `Courier`, `InternalService`), plus `restaurant_id` pour
 un franchisé. Jeton absent ou refusé : `401` ; rôle non autorisé : `403`. Dans les deux cas,
 la requête n'arrive pas au service.
 
@@ -178,8 +178,8 @@ la requête n'arrive pas au service.
   franchisé que son restaurant, `restaurant_id`) : Kong ne les connaît pas.
 - Noms des rôles et des claims : ceux de l'Auth, à l'identique (`Franchise`, pas
   `franchisee` ; `restaurant_id`, pas `restaurantIds`).
-- Le rôle livreur n'existe pas encore dans l'Auth : les routes du livreur sont ouvertes à tout
-  utilisateur connecté, le service vérifie le rôle.
+- Rôle livreur : `Courier` (Auth, PR GoodFoodTeam2/auth#1). Les routes du livreur sont ouvertes
+  à tout utilisateur connecté ; la Livraison vérifie le rôle.
 - Une route d'administration hors du chemin protégé, ou une partie publique dans un service
   protégé (autre que la santé), demande une modification de Kong : prévenir l'équipe gateway.
 
