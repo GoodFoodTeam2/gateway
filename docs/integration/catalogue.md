@@ -11,9 +11,9 @@ Le microservice Catalogue est exposé par Kong sous **`/catalogue/`** : `http://
 - [ ] Vérifier que `enableCors` n'est pas activé (aujourd'hui : non activé, à garder ainsi).
 - [ ] Écrire `X-Kong-Request-Id` dans les logs de chaque requête.
 - [ ] README : section « Accès par Kong » (URL `http://localhost:8000/catalogue/v1/...`).
-- [ ] Aligner la vérification des jetons sur le contrat de l'Auth (section « Jetons et rôles ») :
-  aujourd'hui RS256 et rôles `admin` / `franchisee`, alors que l'Auth émet du HS256 avec
-  `Admin` / `Franchise` (`src/auth/`, marqué PROVISOIRE).
+- [x] Aligner la vérification des jetons sur le contrat de l'Auth (section « Jetons et rôles ») :
+  HS256 avec `JWT_SIGNING_KEY`, rôles `Admin` / `Franchise` / `Client`
+  (GoodFoodTeam2/catalogue#6). Au déploiement : `JWT_SIGNING_KEY` dans le `.env` du Catalogue.
 
 ## Points propres au Catalogue
 

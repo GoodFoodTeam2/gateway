@@ -13,9 +13,10 @@ Le microservice Commande est exposé par Kong sous **`/order/`** : `http://local
 - [x] Répondre à l'équipe gateway sur la limite de débit du panier (fait : route dédiée, section suivante).
 - [ ] Prévenir l'équipe gateway si une route du panier change de chemin (la route Kong porte le chemin `/v1/cart`).
 - [ ] README : section « Accès par Kong » (URL `http://localhost:8000/order/v1/...`).
-- [ ] Aligner la vérification des jetons sur le contrat de l'Auth (section « Jetons et rôles ») :
-  aujourd'hui RS256, rôles `admin` / `franchisee` et claim `restaurantIds`, alors que l'Auth
-  émet du HS256 avec `Admin` / `Franchise` et `restaurant_id` (`src/auth/`, marqué PROVISOIRE).
+- [x] Aligner la vérification des jetons sur le contrat de l'Auth (section « Jetons et rôles ») :
+  HS256 avec `JWT_SIGNING_KEY`, rôles `Admin` / `Franchise` / `Client` et claim
+  `restaurant_id` (GoodFoodTeam2/order#10). Au déploiement : `JWT_SIGNING_KEY` dans le `.env`
+  de la Commande.
 
 ## Points propres à la Commande
 
