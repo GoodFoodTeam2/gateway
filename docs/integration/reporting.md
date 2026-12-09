@@ -139,6 +139,7 @@ la requête n'arrive pas au service.
 | `/order/...` (panier, commandes, paiement) | utilisateur connecté (tout rôle) |
 | `/order/v1/health`, `POST /order/v1/payments/webhook` | public |
 | `/delivery/v1/back-office/...` | `Franchise`, `Admin` |
+| `/delivery/v1/deliveries/available`, `/delivery/v1/deliveries/mine` | `Courier` |
 | `/delivery/v1/deliveries/...`, `/delivery/v1/orders/...` | utilisateur connecté (tout rôle) |
 | `/delivery/...` (santé, créneaux de livraison) | public |
 | `/reporting/...` (sauf `/reporting/v1/health`, public) | `Franchise`, `Admin` |
@@ -148,8 +149,10 @@ la requête n'arrive pas au service.
   franchisé que son restaurant, `restaurant_id`) : Kong ne les connaît pas.
 - Noms des rôles et des claims : ceux de l'Auth, à l'identique (`Franchise`, pas
   `franchisee` ; `restaurant_id`, pas `restaurantIds`).
-- Rôle livreur : `Courier` (Auth, PR GoodFoodTeam2/auth#1). Les routes du livreur sont ouvertes
-  à tout utilisateur connecté ; la Livraison vérifie le rôle.
+- Rôle livreur : `Courier` (Auth, PR GoodFoodTeam2/auth#1). `/delivery/v1/deliveries/available`
+  et `/delivery/v1/deliveries/mine` sont réservées par Kong au rôle `Courier` ; les autres
+  routes du livreur (réservation, statut, position) sont ouvertes à tout utilisateur connecté,
+  la Livraison vérifie le rôle.
 - Une route d'administration hors du chemin protégé, ou une partie publique dans un service
   protégé (autre que la santé), demande une modification de Kong : prévenir l'équipe gateway.
 

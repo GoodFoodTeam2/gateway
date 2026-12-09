@@ -21,9 +21,12 @@ Le microservice Livraison est exposé par Kong sous **`/delivery/`** : `http://l
 
 - **Routes publiques** : `GET /v1/restaurants/{id}/delivery-slots` (pas de jeton) et
   `GET /v1/health`. Via Kong : `/delivery/v1/restaurants/{id}/delivery-slots`.
-- **Jeton exigé par Kong** (tout rôle) : `/v1/deliveries/...` (suivi, statut) et
-  `/v1/orders/...` (livraison d'une commande). Kong ne filtre pas le rôle : la Livraison
-  vérifie seule qui peut changer un statut ou envoyer une position (livreur `Courier`).
+- **Réservées par Kong au livreur** (`Courier`) : `GET /v1/deliveries/available` et
+  `GET /v1/deliveries/mine` (chemins exacts).
+- **Jeton exigé par Kong** (tout rôle) : le reste de `/v1/deliveries/...` (suivi, statut,
+  position, réservation `/{id}/claim`) et `/v1/orders/...` (livraison d'une commande). Kong ne
+  filtre pas le rôle : la Livraison vérifie seule qui peut réserver, changer un statut ou
+  envoyer une position (livreur `Courier`).
 - **Routes du franchisé** (`/v1/back-office/restaurants/{id}/deliveries/...`) : réservées par
   Kong aux rôles `Franchise` et `Admin`.
 - Pas de limite de débit sur la Livraison.
@@ -138,6 +141,7 @@ la requête n'arrive pas au service.
 | `/order/...` (panier, commandes, paiement) | utilisateur connecté (tout rôle) |
 | `/order/v1/health`, `POST /order/v1/payments/webhook` | public |
 | `/delivery/v1/back-office/...` | `Franchise`, `Admin` |
+| `/delivery/v1/deliveries/available`, `/delivery/v1/deliveries/mine` | `Courier` |
 | `/delivery/v1/deliveries/...`, `/delivery/v1/orders/...` | utilisateur connecté (tout rôle) |
 | `/delivery/...` (santé, créneaux de livraison) | public |
 | `/reporting/...` (sauf `/reporting/v1/health`, public) | `Franchise`, `Admin` |
@@ -147,8 +151,10 @@ la requête n'arrive pas au service.
   franchisé que son restaurant, `restaurant_id`) : Kong ne les connaît pas.
 - Noms des rôles et des claims : ceux de l'Auth, à l'identique (`Franchise`, pas
   `franchisee` ; `restaurant_id`, pas `restaurantIds`).
-- Rôle livreur : `Courier` (Auth, PR GoodFoodTeam2/auth#1). Les routes du livreur sont ouvertes
-  à tout utilisateur connecté ; la Livraison vérifie le rôle.
+- Rôle livreur : `Courier` (Auth, PR GoodFoodTeam2/auth#1). `/delivery/v1/deliveries/available`
+  et `/delivery/v1/deliveries/mine` sont réservées par Kong au rôle `Courier` ; les autres
+  routes du livreur (réservation, statut, position) sont ouvertes à tout utilisateur connecté,
+  la Livraison vérifie le rôle.
 - Une route d'administration hors du chemin protégé, ou une partie publique dans un service
   protégé (autre que la santé), demande une modification de Kong : prévenir l'équipe gateway.
 
