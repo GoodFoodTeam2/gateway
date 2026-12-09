@@ -5,17 +5,37 @@
 #   GET /delivery/v1/health  ->  http://delivery:3002/v1/health
 # Les microservices gardent donc leurs routes /v1/... sans rien changer.
 #
-# Validation : docker run --rm -e KONG_DATABASE=off -v "$PWD/kong.yml:/kong.yml:ro" kong:3.9.1 kong config parse /kong.yml
+# Validation (le plugin maison doit être chargé) :
+#   docker run --rm -e KONG_DATABASE=off -e KONG_PLUGINS=bundled,goodfood-jwt-claims \
+#     -e 'KONG_LUA_PACKAGE_PATH=/kong/plugins/?.lua;;' -v "$PWD/plugins:/kong/plugins:ro" \
+#     -v "$PWD/kong.yml:/kong.yml:ro" kong:3.9.1 kong config parse /kong.yml
 #
-# Routes sensibles (SCRUM-109) : les écritures (POST, PUT, PATCH, DELETE) de l'Auth et de la
-# Commande ont leur propre route, plus prioritaire que la route générale du service car elle
-# précise la méthode, et une limite de débit par adresse IP. Seuils provisoires, à revoir
-# avec les tests de charge (ENF-03).
+# Limite de débit (SCRUM-109) : les écritures (POST, PUT, PATCH, DELETE) sensibles ont leur
+# propre route, plus prioritaire que la route générale du service car elle précise la méthode.
+# Par adresse IP pour l'Auth (pas encore de jeton), par utilisateur pour la Commande. Seuils
+# provisoires, à revoir avec les tests de charge (ENF-03).
+#
+# Jetons et rôles (SCRUM-109) : jetons du service Auth (JWT HS256, iss GoodFood.Auth, aud
+# GoodFood.Services, claims sub et role). Sur une route protégée :
+#   - jwt (plugin de Kong) : signature, émetteur et expiration, sinon 401 ;
+#   - goodfood-jwt-claims (plugin maison, plugins/) : audience (401) et rôle (403).
+# La clé de signature (secret partagé avec l'Auth) n'est pas dans ce fichier : le consommateur
+# goodfood-auth qui la porte est ajouté au démarrage par scripts/start-kong.sh.
+#
+# Règles d'écriture des routes protégées :
+#   - Une partie protégée d'un service (back-office...) a son propre service Kong : strip_path
+#     retire tout le chemin reconnu, l'URL du service le remet.
+#   - Chemins protégés en expression régulière insensible à la casse après le préfixe ((?i:...)) : ASP.NET Core et
+#     NestJS ignorent la casse, /v1/Back-Office arriverait sinon sur la route publique.
+#   - Si le service parent a une route d'écriture (methods), la partie protégée a aussi la
+#     sienne : une route qui précise les méthodes passe avant une route qui n'en précise pas,
+#     quelle que soit la longueur du chemin.
 
 _format_version: '3.0'
 
 services:
-  # Comptes, connexion et rôles (C# / .NET). Port à confirmer : 8080 par défaut pour ASP.NET Core.
+  # Comptes, connexion et rôles (C# / .NET), routes sous /api/... (pas /v1/...).
+  # Public : inscription, connexion, renouvellement, mot de passe (/auth/api/auth/...).
   - name: auth
     url: http://auth:8080
     routes:
@@ -23,8 +43,8 @@ services:
         paths:
           - /auth/
         strip_path: true
-      # Connexion, inscription, mot de passe : limite stricte contre les essais de mots de
-      # passe en masse.
+      # Connexion, inscription, renouvellement, mot de passe : limite stricte contre les essais
+      # de mots de passe en masse.
       - name: auth-writes
         paths:
           - /auth/
@@ -37,7 +57,38 @@ services:
               limit_by: ip
               policy: local
 
-  # Restaurants, carte et back-office (NestJS).
+  # Administration des comptes de l'Auth (attribution des rôles) : administrateurs seulement.
+  - name: auth-admin
+    url: http://auth:8080/api/admin/
+    plugins:
+      - &jwt
+        name: jwt
+        config:
+          # Clé choisie d'après l'émetteur ; jeton lu uniquement dans Authorization (pas dans
+          # l'URL, qui finirait dans les journaux, ni dans un cookie).
+          key_claim_name: iss
+          header_names: [authorization]
+          uri_param_names: []
+          cookie_names: []
+          # nbf non vérifié : sans marge de tolérance dans Kong, un léger décalage d'horloge
+          # avec l'Auth (qui fixe nbf à l'instant d'émission) refuserait des jetons neufs.
+          claims_to_verify: [exp]
+      - name: goodfood-jwt-claims
+        config:
+          audience: GoodFood.Services
+          allowed_roles: [Admin]
+    routes:
+      - name: auth-admin
+        paths:
+          - ~/auth/(?i:api/admin)(/|$)
+        strip_path: true
+      - name: auth-admin-writes
+        paths:
+          - ~/auth/(?i:api/admin)(/|$)
+        methods: [POST, PUT, PATCH, DELETE]
+        strip_path: true
+
+  # Restaurants et carte (NestJS) : consultation publique.
   - name: catalogue
     url: http://catalogue:3000
     routes:
@@ -46,15 +97,40 @@ services:
           - /catalogue/
         strip_path: true
 
-  # Panier et commandes (NestJS).
+  # Back-office du Catalogue : franchisés et administrateurs.
+  - name: catalogue-back-office
+    url: http://catalogue:3000/v1/back-office/
+    plugins:
+      - *jwt
+      - &franchise_or_admin
+        name: goodfood-jwt-claims
+        config:
+          audience: GoodFood.Services
+          allowed_roles: [Franchise, Admin]
+    routes:
+      - name: catalogue-back-office
+        paths:
+          - ~/catalogue/(?i:v1/back-office)(/|$)
+        strip_path: true
+
+  # Panier et commandes (NestJS) : utilisateur connecté, tout rôle. Exceptions publiques :
+  # santé (order-health) et webhook de paiement (order-payment-webhook).
   - name: order
     url: http://order:3000
+    plugins:
+      - *jwt
+      - &any_role
+        name: goodfood-jwt-claims
+        config:
+          audience: GoodFood.Services
     routes:
       - name: order
         paths:
           - /order/
         strip_path: true
-      # Création de commandes et paiement. Le panier a sa propre route (order-cart-writes).
+      # Création de commandes et paiement : limite par utilisateur (claim sub du jeton), pour
+      # ne pas pénaliser les clients derrière une même adresse IP (entreprise, opérateur
+      # mobile). Le panier a sa propre route (order-cart-writes).
       - name: order-writes
         paths:
           - /order/
@@ -64,23 +140,23 @@ services:
           - name: rate-limiting
             config:
               minute: 30
-              limit_by: ip
+              limit_by: header
+              header_name: X-GoodFood-User-Id
               policy: local
 
   # Écritures du panier de la Commande (ajout, modification, retrait d'articles, vidage).
-  # Un client qui remplit son panier enchaîne les écritures, et plusieurs clients peuvent
-  # partager une même adresse IP (entreprise, opérateur mobile) : la limite des écritures de
-  # la Commande (30 par minute) les bloquerait. Seuil relevé plutôt qu'exclusion complète,
-  # car chaque écriture du panier appelle le Catalogue (proposition de l'équipe Commande).
+  # Un client qui remplit son panier enchaîne les écritures : la limite des écritures de la
+  # Commande (30 par minute) le bloquerait. Seuil relevé plutôt qu'exclusion complète, car
+  # chaque écriture du panier appelle le Catalogue (proposition de l'équipe Commande).
   # Compteur distinct de celui de order-writes : le panier ne consomme pas la limite des
   # commandes, et inversement.
-  # Service à part car strip_path retire tout le chemin reconnu (/order/v1/cart) : l'URL du
-  # service le remet. Chemins exacts : /order/v1/cart et ses sous-chemins, pas /order/v1/cartx.
+  # Chemins exacts : /order/v1/cart et ses sous-chemins, pas /order/v1/cartx.
   # Les lectures du panier restent sur la route générale de la Commande.
-  # À la vérification des jetons (SCRUM-109, seconde partie) : ajouter ici le même plugin que
-  # sur la Commande, puis une limite par utilisateur (claim sub) en plus de celle par IP.
   - name: order-cart
     url: http://order:3000/v1/cart
+    plugins:
+      - *jwt
+      - *any_role
     routes:
       - name: order-cart-writes
         paths:
@@ -92,16 +168,46 @@ services:
           - name: rate-limiting
             config:
               minute: 120
-              limit_by: ip
+              limit_by: header
+              header_name: X-GoodFood-User-Id
               policy: local
+
+  # Back-office de la Commande : franchisés et administrateurs (le remboursement, réservé aux
+  # administrateurs, est vérifié par la Commande). Écritures non limitées : un restaurant met
+  # à jour le statut de nombreuses commandes pendant le service.
+  - name: order-back-office
+    url: http://order:3000/v1/back-office/
+    plugins:
+      - *jwt
+      - *franchise_or_admin
+    routes:
+      - name: order-back-office
+        paths:
+          - ~/order/(?i:v1/back-office)(/|$)
+        strip_path: true
+      - name: order-back-office-writes
+        paths:
+          - ~/order/(?i:v1/back-office)(/|$)
+        methods: [POST, PUT, PATCH, DELETE]
+        strip_path: true
+
+  # Santé de la Commande, sans jeton. Lecture seule : une écriture sur ce chemin passe par
+  # order-writes (jeton exigé).
+  - name: order-health
+    url: http://order:3000/v1/health
+    routes:
+      - name: order-health
+        paths:
+          - ~/order/v1/health$
+        strip_path: true
 
   # Webhook de paiement de la Commande, appelé par Stripe (pas par les fronts), sans jeton.
   # Service à part pour ne porter aucun plugin des routes d'écriture : pas de limite de débit
   # (Stripe envoie depuis quelques adresses seulement, un 429 retarderait la confirmation des
-  # paiements) et, plus tard, pas de vérification de jeton. L'authenticité est garantie par la
-  # signature Stripe (Stripe-Signature), vérifiée par la Commande sur le corps brut, que Kong
-  # transmet sans le modifier.
-  # Chemin exact (expression régulière) : seul ce chemin échappe à la limite des écritures.
+  # paiements) ni de vérification de jeton. L'authenticité est garantie par la signature
+  # Stripe (Stripe-Signature), vérifiée par la Commande sur le corps brut, que Kong transmet
+  # sans le modifier.
+  # Chemin exact (expression régulière) : seul ce chemin échappe au jeton et à la limite.
   - name: order-payment-webhook
     url: http://order:3000/v1/payments/webhook
     routes:
@@ -111,7 +217,8 @@ services:
         methods: [POST]
         strip_path: true
 
-  # Créneaux, livraisons et suivi (Rust).
+  # Créneaux, livraisons et suivi (Rust). Public : santé et créneaux de livraison
+  # (/v1/restaurants/:id/delivery-slots). Axum respecte la casse : préfixes simples.
   - name: delivery
     url: http://delivery:3002
     routes:
@@ -120,19 +227,68 @@ services:
           - /delivery/
         strip_path: true
 
-  # Statistiques (C# / .NET). Port à confirmer : 8080 par défaut pour ASP.NET Core.
+  # Suivi et statut d'une livraison : utilisateur connecté, tout rôle. Le rôle livreur
+  # n'existe pas encore dans l'Auth ; la Livraison vérifie qui peut faire quoi.
+  - name: delivery-deliveries
+    url: http://delivery:3002/v1/deliveries/
+    plugins:
+      - *jwt
+      - *any_role
+    routes:
+      - name: delivery-deliveries
+        paths:
+          - /delivery/v1/deliveries/
+        strip_path: true
+
+  # Livraison d'une commande : utilisateur connecté, tout rôle.
+  - name: delivery-orders
+    url: http://delivery:3002/v1/orders/
+    plugins:
+      - *jwt
+      - *any_role
+    routes:
+      - name: delivery-orders
+        paths:
+          - /delivery/v1/orders/
+        strip_path: true
+
+  # Back-office de la Livraison : franchisés et administrateurs.
+  - name: delivery-back-office
+    url: http://delivery:3002/v1/back-office/
+    plugins:
+      - *jwt
+      - *franchise_or_admin
+    routes:
+      - name: delivery-back-office
+        paths:
+          - /delivery/v1/back-office/
+        strip_path: true
+
+  # Statistiques (C# / .NET) : franchisés et administrateurs (tableaux de bord), sauf la santé.
   - name: reporting
     url: http://reporting:8080
+    plugins:
+      - *jwt
+      - *franchise_or_admin
     routes:
       - name: reporting
         paths:
           - /reporting/
         strip_path: true
 
+  - name: reporting-health
+    url: http://reporting:8080/v1/health
+    routes:
+      - name: reporting-health
+        paths:
+          - ~/reporting/v1/health$
+        strip_path: true
+
 plugins:
   # CORS pour les clients web (front-web, front-admin). L'application mobile n'en a pas besoin.
   # Les microservices n'activent pas le CORS eux-mêmes : en-têtes posés une seule fois, ici.
   # Authentification par en-tête Authorization (Bearer), pas par cookie : credentials à false.
+  # Les preflights (OPTIONS) reçoivent leur réponse ici, avant la vérification des jetons.
   - name: cors
     config:
       origins:
@@ -161,11 +317,22 @@ plugins:
       credentials: false
       max_age: 3600
 
+  # En-tête interne X-GoodFood-User-Id (identifiant de l'utilisateur, posé par
+  # goodfood-jwt-claims pour la limite par utilisateur) : retiré après la limite de débit,
+  # avant de transmettre la requête. Toute valeur envoyée par un client est aussi retirée :
+  # un microservice ne peut jamais recevoir cet en-tête.
+  - name: request-transformer
+    config:
+      remove:
+        headers:
+          - X-GoodFood-User-Id
+
   # Journal des requêtes (ENF-11) : une ligne JSON par requête sur la sortie standard du
   # conteneur (route, service, statut, durées, IP, identifiant de requête request.id).
   # Données sensibles retirées (ENF-05) : jeton, cookies et clé d'API ne sont jamais écrits.
   # (Kong masque déjà Authorization en « REDACTED », mais écrit les cookies en clair.)
   # Route et service réduits à leur nom (et non toute leur configuration) pour des lignes courtes.
+  # Consommateur et identifiant retirés : toujours goodfood-auth, sans intérêt.
   - name: file-log
     config:
       path: /dev/stdout
@@ -175,6 +342,8 @@ plugins:
         workspace: return nil
         workspace_name: return nil
         tries: return nil
+        consumer: return nil
+        authenticated_entity: return nil
         request.headers.authorization: return nil
         request.headers.cookie: return nil
         request.headers.x-api-key: return nil

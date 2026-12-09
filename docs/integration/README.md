@@ -6,12 +6,12 @@ Docker, les ports, les en-têtes, la limite de débit.
 
 | Fiche | Repo(s) | État |
 | --- | --- | --- |
-| [order.md](order.md) | `order` | réseau à ajouter ; panier sur une route dédiée (120 écritures par minute) |
-| [catalogue.md](catalogue.md) | `catalogue` | réseau à ajouter |
-| [delivery.md](delivery.md) | `delivery` | réseau fait (PR #7) ; logs et appel direct au Catalogue à faire |
-| [auth.md](auth.md) | `auth` | repo vide : à intégrer dès le premier `docker-compose.yml` ; format du jeton à fixer |
-| [reporting.md](reporting.md) | `reporting` | à intégrer dès le premier `docker-compose.yml` |
-| [fronts.md](fronts.md) | `front-admin`, `front-web`, `front-mobile` | URL de base, préfixes, `429` |
+| [order.md](order.md) | `order` | réseau à ajouter ; jetons à aligner sur l'Auth ; panier et commandes limités par utilisateur |
+| [catalogue.md](catalogue.md) | `catalogue` | réseau à ajouter ; jetons à aligner sur l'Auth |
+| [delivery.md](delivery.md) | `delivery` | réseau fait (PR #7) ; jetons à aligner sur l'Auth ; logs et appel direct au Catalogue à faire |
+| [auth.md](auth.md) | `auth` | jetons vérifiés par Kong ; réseau, route de santé et clé à fournir ; écarts de contrat à arbitrer |
+| [reporting.md](reporting.md) | `reporting` | à intégrer dès le premier `docker-compose.yml` ; réservé aux franchisés et administrateurs |
+| [fronts.md](fronts.md) | `front-admin`, `front-web`, `front-mobile` | URL de base, préfixes, jeton, `401` / `403` / `429` |
 
 Conventions communes, en bref :
 
@@ -19,6 +19,9 @@ Conventions communes, en bref :
 - Réseau Docker `goodfood`, alias = nom du repo, Kong appelle le port interne du conteneur.
 - Routes `/v1/...` ; administration sous `/v1/back-office/...` ; santé `GET /v1/health`.
 - Pas de CORS dans les services ; `X-Kong-Request-Id` dans les logs.
+- Jetons de l'Auth (HS256, `iss` `GoodFood.Auth`, `aud` `GoodFood.Services`) vérifiés par Kong sur
+  les routes protégées ; back-offices réservés à `Franchise` et `Admin`. Les services vérifient
+  toujours le jeton et les droits fins.
 - Appels entre services en direct (`http://catalogue:3000`), pas par Kong.
 
 Ces fiches sont maintenues dans le repo `GoodFoodTeam2/gateway` (`docs/integration/`) et
