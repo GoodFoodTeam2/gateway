@@ -1,19 +1,19 @@
 # Intégration à l'API Gateway (Kong) — Reporting Data
 
 > À copier dans le repo `reporting` sous `docs/API-GATEWAY.md`. Fiche maintenue dans le repo
-> `GoodFoodTeam2/gateway` (`docs/integration/`), avec `kong.yml`. Dernière mise à jour : 26/11/2026.
+> `GoodFoodTeam2/gateway` (`docs/integration/`), avec `kong.yml`. Dernière mise à jour : 09/12/2026.
 
-Le microservice Reporting est exposé par Kong sous **`/reporting/`** : `http://localhost:8000/reporting/v1/...` → `http://reporting:8080/v1/...` (port à confirmer).
+Le microservice Reporting est exposé par Kong sous **`/reporting/`** : `http://localhost:8000/reporting/v1/...` → `http://reporting:8080/v1/...`.
 
 ## Ce qu'il faut faire dans ce repo
 
-- [ ] Dans le `docker-compose.yml` du service : réseau `goodfood` (alias `reporting`), port interne 8080, port sur la machine 3004.
-- [ ] Confirmer le port interne à l'équipe gateway s'il diffère de 8080.
-- [ ] `GET /v1/health` sans authentification (seule route publique via Kong).
-- [ ] Vérifier les jetons selon le contrat de l'Auth (section « Jetons et rôles ») : HS256,
+- [x] Dans le `docker-compose.yml` du service : réseau `goodfood` (alias `reporting`), port interne 8080, port sur la machine 3004.
+- [x] Port interne confirmé : 8080 (`ASPNETCORE_HTTP_PORTS`).
+- [x] `GET /v1/health` sans authentification (seule route publique via Kong).
+- [x] Vérifier les jetons selon le contrat de l'Auth (section « Jetons et rôles ») : HS256,
   rôles `Franchise` / `Admin`, `restaurant_id` pour limiter un franchisé à son restaurant.
-- [ ] Pas de CORS dans ASP.NET Core (`UseCors`) ; `UseForwardedHeaders` limité à Kong.
-- [ ] Écrire `X-Kong-Request-Id` dans les logs de chaque requête.
+- [x] Pas de CORS dans ASP.NET Core (`UseCors`) ; pas de `UseForwardedHeaders`.
+- [x] Écrire `X-Kong-Request-Id` dans les logs de chaque requête (champ `kongRequestId`).
 
 ## Points propres au Reporting
 
