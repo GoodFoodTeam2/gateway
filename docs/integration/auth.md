@@ -39,14 +39,13 @@ apparaissent dans les journaux.
 dans Kong fait refuser tous les jetons (`401`). L'émetteur (`GoodFood.Auth`) et l'audience
 (`GoodFood.Services`) sont fixés dans Kong : les changer demande une modification de Kong.
 
-**Écarts avec les autres services** (à arbitrer, l'Auth étant la référence) : la Commande, le
-Catalogue et la Livraison attendent aujourd'hui des jetons **RS256** (clé publique), des rôles
-en minuscules (`client`, `franchisee`, `admin`, `courier`) et, pour la Commande, un claim
-`restaurantIds` (liste). Tels quels, ils refuseront les jetons de l'Auth. Deux options :
-aligner ces services sur le contrat de l'Auth, ou passer l'Auth en RS256 (seule la clé publique
-serait partagée, ce qui est plus sûr qu'un secret commun à cinq services ; Kong le gère aussi).
-Rôle livreur : `Courier` (PR #1). La Livraison est alignée sur le contrat de l'Auth
-(GoodFoodTeam2/delivery#11).
+**Alignement des services** : tous vérifient le contrat de l'Auth (HS256, `JWT_SIGNING_KEY`,
+`iss`, `aud`, rôles `Client` / `Franchise` / `Admin` / `Courier`, claim `restaurant_id`) :
+Livraison (GoodFoodTeam2/delivery#11), Reporting, Commande (GoodFoodTeam2/order#10) et
+Catalogue (GoodFoodTeam2/catalogue#6). Chacun a donc besoin de `JWT_SIGNING_KEY` dans son
+`.env`, avec la même valeur que l'Auth et Kong. Option restée ouverte : passer l'Auth en RS256
+(seule la clé publique serait partagée, plus sûr qu'un secret commun à six composants ; Kong le
+gère aussi).
 
 ## Comment Kong route les requêtes
 
