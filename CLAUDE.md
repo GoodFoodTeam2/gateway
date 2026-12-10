@@ -7,7 +7,7 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 **API Gateway** de GoodFood : Kong Gateway 3.9 open source (`kong:3.9.1`), en mode sans base
 de données. Toute la configuration est dans [`kong.yml`](kong.yml) ; lancement, routes et
 réseau : [README.md](README.md). Fait : SCRUM-108 (routage, CORS), SCRUM-109 (jetons, rôles,
-limitation de débit, journalisation). Format des jetons fixé par l'Auth (SCRUM-93) : JWT HS256,
+limitation de débit, journalisation), SCRUM-127 (métriques, alertes), SCRUM-126 (résilience). Format des jetons fixé par l'Auth (SCRUM-93) : JWT HS256,
 `iss` `GoodFood.Auth`, `aud` `GoodFood.Services`, `sub`, `role` (`Client`, `Franchise`, `Admin`,
 `Courier`, `InternalService`), `restaurant_id` pour un franchisé.
 
@@ -56,6 +56,17 @@ limitation de débit, journalisation). Format des jetons fixé par l'Auth (SCRUM
 - Métriques : plugin `prometheus` global, port d'état `8100` interne (jamais publié ni
   routé par le proxy), sans `per_consumer`. Prometheus et alertes dans `monitoring/`
   (`prom/prometheus:v3.5.0`), vérifiés par `promtool` en CI.
+- Résilience (SCRUM-126) : chaque microservice est un `upstream` (`<nom>-upstream`, avec
+  `host_header` = nom du microservice) avec santé active (`/v1/health`, TCP pour l'Auth et le
+  Catalogue) et passive (connexion et délais seulement, jamais les 5xx). Jamais de santé
+  passive sans santé active : sans API d'administration, une cible écartée ne reviendrait
+  pas. Tout service Kong pointe vers l'upstream (`http://order-upstream/v1/cart`) et reprend
+  les délais par fusion YAML (`<<: *resilience`, `*resilience_order` pour la Commande). Kong
+  ne renvoie jamais un POST/PUT/PATCH/DELETE après un délai dépassé (vérifié sur 3.9.1).
+- Cache (SCRUM-126) : `proxy-cache` (mémoire, 30 s) sur le seul service `catalogue` (GET
+  publics, identiques pour tous). Jamais sur une route dont la réponse dépend du jeton
+  (back-office, Commande...) : la clé n'inclut pas l'utilisateur. Santé du Catalogue sur un
+  service sans cache (`catalogue-health`).
 - API d'administration désactivée : la configuration ne change que par `kong.yml`.
 - Les microservices vérifient encore eux-mêmes les jetons et les droits fins (un client ne
   voit que ses données, un franchisé que son restaurant) : Kong ne remplace pas ces contrôles.
