@@ -18,6 +18,9 @@ services:
       KONG_LUA_PACKAGE_PATH: /kong/plugins/?.lua;;
       # API d'administration désactivée : la configuration ne change que par kong.yml
       KONG_ADMIN_LISTEN: 'off'
+      # Port d'état (santé et métriques /metrics du plugin prometheus) : réseau Docker
+      # seulement, jamais publié sur l'hôte. Lu par Prometheus (monitoring/).
+      KONG_STATUS_LISTEN: 0.0.0.0:8100
       # Journal des requêtes en JSON par le plugin file-log (kong.yml) : journal d'accès nginx
       # désactivé pour ne pas écrire chaque requête deux fois.
       KONG_PROXY_ACCESS_LOG: 'off'

@@ -53,6 +53,9 @@ limitation de débit, journalisation). Format des jetons fixé par l'Auth (SCRUM
 - Dans `tests/smoke.sh`, jamais d'accolade JSON écrite dans un `"$(...)"` : bash 3.2 (macOS) y
   fait une expansion d'accolades et tronque le jeton. Passer par `sign_claims` / `json_base64url`,
   qui ajoutent les accolades. Chaque jeton refusé est vérifié avec son motif (`expect_rejected`).
+- Métriques : plugin `prometheus` global, port d'état `8100` interne (jamais publié ni
+  routé par le proxy), sans `per_consumer`. Prometheus et alertes dans `monitoring/`
+  (`prom/prometheus:v3.5.0`), vérifiés par `promtool` en CI.
 - API d'administration désactivée : la configuration ne change que par `kong.yml`.
 - Les microservices vérifient encore eux-mêmes les jetons et les droits fins (un client ne
   voit que ses données, un franchisé que son restaurant) : Kong ne remplace pas ces contrôles.

@@ -365,6 +365,18 @@ plugins:
   # (Kong masque déjà Authorization en « REDACTED », mais écrit les cookies en clair.)
   # Route et service réduits à leur nom (et non toute leur configuration) pour des lignes courtes.
   # Consommateur et identifiant retirés : toujours goodfood-auth, sans intérêt.
+  # Métriques (SCRUM-127) au format Prometheus : requêtes par service, route et statut,
+  # temps de réponse (Kong et microservice). Exposées uniquement sur le port d'état 8100,
+  # interne au réseau Docker (KONG_STATUS_LISTEN), jamais par le proxy (localhost:8000).
+  # Aucun consommateur ni donnée personnelle dans les étiquettes.
+  - name: prometheus
+    config:
+      status_code_metrics: true
+      latency_metrics: true
+      upstream_health_metrics: false
+      bandwidth_metrics: false
+      per_consumer: false
+
   - name: file-log
     config:
       path: /dev/stdout

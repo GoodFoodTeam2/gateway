@@ -549,6 +549,26 @@ expect_line "429 journalisés avec leur route" "\"route\":\"auth-writes\".*\"sta
 expect_line "401 journalisés avec leur route" "\"route\":\"order\".*\"status\":401|\"status\":401.*\"route\":\"order\""
 expect_line "requêtes sans route journalisées (404)" "\"uri\":\"\\\\?/inconnu\""
 
+echo "Métriques Prometheus (port d'état interne)"
+# metrics : corps de GET /metrics sur le port d'état 8100, lu depuis le conteneur Kong
+metrics() {
+  "${COMPOSE[@]}" exec -T kong resty -e "
+    local socket = ngx.socket.tcp()
+    socket:settimeout(3000)
+    assert(socket:connect('127.0.0.1', 8100))
+    socket:send('GET /metrics HTTP/1.0\\r\\nHost: kong\\r\\n\\r\\n')
+    print(socket:receive('*a'))" 2>/dev/null || echo "erreur"
+}
+response="$(metrics)"
+expect_line "métriques exposées sur le port d'état" "^kong_http_requests_total\\{"
+expect_line "requêtes comptées par service et statut" 'kong_http_requests_total\{service="auth",route="[^"]+",code="429"'
+expect_line "temps de réponse mesurés" "^kong_request_latency_ms_bucket\\{"
+expect_no_line "aucun consommateur dans les métriques" "consumer=\"goodfood-auth\""
+request "/metrics par le proxy" "${BASE}/metrics"
+expect_status "métriques jamais servies par le proxy" 404
+response="$("${COMPOSE[@]}" port kong 8100 2>&1 || true)"
+expect_no_line "port d'état non publié sur l'hôte" "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+:[0-9]+"
+
 echo "API d'administration de Kong désactivée"
 # Test de connexion TCP depuis le conteneur Kong (l'image n'a pas curl) : le port du proxy
 # (8000) sert de témoin, les ports d'administration (8001 en http, 8444 en https) doivent

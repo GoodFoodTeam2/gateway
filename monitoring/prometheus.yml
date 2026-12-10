@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  # Kong : port d'état interne (KONG_STATUS_LISTEN), alias kong sur le réseau goodfood
+  - job_name: kong
+    static_configs:
+      - targets: ['kong:8100']

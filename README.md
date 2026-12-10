@@ -223,6 +223,31 @@ d'accès nginx est désactivé pour ne pas écrire chaque requête deux fois.
 - Les réponses n'indiquent plus la version de Kong (`Server`, `Via`) : seul
   `X-Kong-Request-Id` est ajouté (`KONG_HEADERS`).
 
+## Supervision (métriques et alertes)
+
+Le plugin open source `prometheus` (global, `kong.yml`) compte les requêtes par service,
+route et statut, et mesure les temps de réponse. Les métriques sont servies sur le port
+d'état `8100` (`KONG_STATUS_LISTEN`), joignable seulement sur le réseau Docker `goodfood` :
+jamais par le proxy (`localhost:8000/metrics` répond 404) ni publié sur l'hôte.
+
+Prometheus et les règles d'alerte sont dans [`monitoring/`](monitoring), lancés à part,
+après Kong :
+
+```bash
+docker compose -f monitoring/docker-compose.yml up -d
+```
+
+Interface sur http://localhost:9090 (127.0.0.1 seulement), alertes sur `/alerts` :
+
+| Alerte | Condition |
+| ------ | --------- |
+| `KongIndisponible` | Kong injoignable pendant 1 min |
+| `TauxErreurs5xxEleve` | plus de 5 % de réponses 5xx sur un service pendant 5 min (trafic > 0,1 requête/s) |
+| `TempsDeReponseEleve` | 95e centile au-dessus de 2 s sur un service pendant 10 min |
+
+Les alertes s'affichent dans Prometheus ; leur envoi (e-mail, Slack...) demandera un
+Alertmanager et un canal choisi par l'équipe.
+
 ## Prérequis
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) avec Docker Compose v2.
