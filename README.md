@@ -261,6 +261,7 @@ surveille sa santé (SCRUM-126). Réglages dans `kong.yml` (commentaire d'en-tê
 | Santé passive | 3 erreurs de connexion ou délais dépassés sur le vrai trafic | microservice écarté aussi (les réponses 5xx ne comptent pas) |
 | Délais | connexion 2 s, envoi et réponse 10 s (15 s pour la Commande) | `504` au-delà, au lieu de 60 s par défaut |
 | Nouvelle tentative | 1, après erreur de connexion ou délai dépassé | jamais pour `POST`, `PUT`, `PATCH`, `DELETE` (pas de commande en double) |
+| Cache des lectures | `GET` publics du Catalogue, réponses `200` JSON, 30 s en mémoire (`proxy-cache`) | en-tête `X-Cache-Status` ; back-office et santé jamais en cache |
 
 Le microservice reçoit toujours son nom et son port en `Host` (`delivery:3002`), comme avant
 les upstreams (`host_header`). L'état de chaque

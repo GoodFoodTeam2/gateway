@@ -63,6 +63,10 @@ limitation de débit, journalisation), SCRUM-127 (métriques, alertes), SCRUM-12
   pas. Tout service Kong pointe vers l'upstream (`http://order-upstream/v1/cart`) et reprend
   les délais par fusion YAML (`<<: *resilience`, `*resilience_order` pour la Commande). Kong
   ne renvoie jamais un POST/PUT/PATCH/DELETE après un délai dépassé (vérifié sur 3.9.1).
+- Cache (SCRUM-126) : `proxy-cache` (mémoire, 30 s) sur le seul service `catalogue` (GET
+  publics, identiques pour tous). Jamais sur une route dont la réponse dépend du jeton
+  (back-office, Commande...) : la clé n'inclut pas l'utilisateur. Santé du Catalogue sur un
+  service sans cache (`catalogue-health`).
 - API d'administration désactivée : la configuration ne change que par `kong.yml`.
 - Les microservices vérifient encore eux-mêmes les jetons et les droits fins (un client ne
   voit que ses données, un franchisé que son restaurant) : Kong ne remplace pas ces contrôles.

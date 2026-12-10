@@ -23,8 +23,12 @@ Le microservice Catalogue est exposé par Kong sous **`/catalogue/`** : `http://
 - **Appelé par la Livraison** (horaires des restaurants) : une fois le Catalogue sur le réseau
   `goodfood`, la Livraison l'appellera en direct sur `http://catalogue:3000` (pas par Kong).
   Ne pas changer l'alias ni le port interne sans prévenir la Livraison.
-- **Cache HTTP (SCRUM-140)** : l'en-tête `Cache-Control` des routes de consultation traverse
-  Kong sans modification.
+- **Cache des lectures (SCRUM-126)** : Kong garde 30 s les réponses `200` JSON des `GET`
+  publics (clé : chemin et paramètres), en-tête `X-Cache-Status` (`Hit`, `Miss`...). Une
+  modification du back-office est donc visible publiquement 30 s plus tard au plus. Jamais de
+  cache sur le back-office ni sur `/v1/health`, ni pour la Commande et la Livraison qui
+  appellent le Catalogue en direct. Les routes publiques ne doivent rien renvoyer qui dépende du
+  jeton. L'en-tête `Cache-Control` du Catalogue (SCRUM-140) traverse Kong sans modification.
 - Pas de limite de débit sur le Catalogue.
 
 ## Comment Kong route les requêtes

@@ -185,13 +185,41 @@ services:
         strip_path: true
 
   # Restaurants et carte (NestJS) : consultation publique.
+  # Cache des lectures (SCRUM-126, ENF-03) : fiches des restaurants et produits, identiques
+  # pour tous les clients (aucune donnée liée au jeton), gardées 30 s en mémoire de Kong.
+  #   - GET et HEAD en 200 et JSON seulement ; clé : chemin et paramètres de la requête.
+  #   - Une modification du back-office est visible publiquement 30 s plus tard au plus (pas
+  #     de purge : API d'administration désactivée). La Commande lit le Catalogue en direct
+  #     (http://catalogue:3000), jamais par ce cache : les prix du panier sont toujours à jour.
+  #   - En-tête X-Cache-Status (Hit, Miss, Bypass...) dans chaque réponse.
+  #   - Le back-office (catalogue-back-office) et la santé (catalogue-health) n'ont pas de cache.
   - name: catalogue
     url: http://catalogue-upstream
     <<: *resilience
+    plugins:
+      - name: proxy-cache
+        config:
+          strategy: memory
+          cache_ttl: 30
+          request_method: [GET, HEAD]
+          response_code: [200]
+          content_type:
+            - application/json
+            - application/json; charset=utf-8
     routes:
       - name: catalogue
         paths:
           - /catalogue/
+        strip_path: true
+
+  # Santé du Catalogue, sans cache : un état gardé 30 s masquerait une panne.
+  - name: catalogue-health
+    url: http://catalogue-upstream/v1/health
+    <<: *resilience
+    routes:
+      - name: catalogue-health
+        paths:
+          - ~/catalogue/(?i:v1/health)$
         strip_path: true
 
   # Back-office du Catalogue : franchisés et administrateurs.

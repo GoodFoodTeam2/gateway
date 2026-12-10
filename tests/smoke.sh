@@ -550,6 +550,28 @@ expect_line "429 journalisés avec leur route" "\"route\":\"auth-writes\".*\"sta
 expect_line "401 journalisés avec leur route" "\"route\":\"order\".*\"status\":401|\"status\":401.*\"route\":\"order\""
 expect_line "requêtes sans route journalisées (404)" "\"uri\":\"\\\\?/inconnu\""
 
+echo "Cache des lectures du Catalogue"
+# whoami renvoie du JSON sur /api : réponse mise en cache par Kong (30 s)
+request "${BASE}/catalogue/api?cache=1"
+expect_status "lecture publique du Catalogue : 200" 200
+expect_line "première lecture : servie par le Catalogue (Miss)" "^X-Cache-Status: Miss$"
+request "${BASE}/catalogue/api?cache=1"
+expect_line "deuxième lecture : servie par le cache (Hit)" "^X-Cache-Status: Hit$"
+request "${BASE}/catalogue/api?cache=2"
+expect_line "autres paramètres : autre entrée du cache (Miss)" "^X-Cache-Status: Miss$"
+request "${BASE}/catalogue/api?cache=1" -X POST
+expect_no_line "écriture jamais servie par le cache" "^X-Cache-Status: Hit$"
+request "${BASE}/catalogue/v1/back-office/api" -H "Authorization: Bearer ${FRANCHISE}"
+request "${BASE}/catalogue/v1/back-office/api" -H "Authorization: Bearer ${FRANCHISE}"
+expect_no_line "back-office jamais mis en cache" "^X-Cache-Status:"
+request "${BASE}/catalogue/v1/health"
+request "${BASE}/catalogue/v1/health"
+expect_status "santé du Catalogue : 200" 200
+expect_line "santé du Catalogue : transmise en /v1/health" "^GET /v1/health HTTP"
+expect_no_line "santé du Catalogue jamais mise en cache" "^X-Cache-Status:"
+request "${BASE}/order/v1/health"
+expect_no_line "pas de cache sur les autres microservices" "^X-Cache-Status:"
+
 echo "Santé des microservices (upstreams)"
 # Un microservice figé (docker compose pause) accepte encore les connexions mais ne répond
 # plus : sans santé active, chaque requête attendrait le délai de réponse (10 s). Avec, Kong

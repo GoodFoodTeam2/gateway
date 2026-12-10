@@ -97,7 +97,8 @@ l'origine `http://localhost:5173` est autorisée par Kong.
 | `403` | rôle non autorisé | `{"message":"Forbidden","request_id":"..."}` | message « Accès refusé », pas de nouvel essai |
 | `404` | préfixe inconnu | `{"message":"no Route matched with those values","request_id":"..."}` | erreur de développement : vérifier le préfixe |
 | `429` | limite de débit | `{"message":"API rate limit exceeded","request_id":"..."}` | message « Trop de tentatives, réessayez dans N s » (N = `Retry-After`), pas de nouvel essai automatique en boucle |
-| `502` / `503` | service arrêté ou injoignable | `{"message":"...","request_id":"..."}` | message « Service momentanément indisponible » |
+| `502` / `503` | service arrêté, injoignable ou écarté par Kong (santé en échec, SCRUM-126) | `{"message":"...","request_id":"..."}` | message « Service momentanément indisponible » |
+| `504` | service trop lent (plus de 10 s, 15 s pour la Commande) | `{"message":"The upstream server is timing out","request_id":"..."}` | même message ; une écriture (commande, paiement) a pu aboutir : recharger l'état avant de réessayer |
 
 Les erreurs métier des services gardent leur format : `{"statusCode","message","error"}`.
 
@@ -112,6 +113,7 @@ n'empêche pas de commander.
 | En-tête | Sens | Usage |
 | --- | --- | --- |
 | `X-Kong-Request-Id` | identifiant de la requête, présent dans les journaux | l'afficher dans les messages d'erreur (« Référence : ... ») |
+| `X-Cache-Status` | lecture du Catalogue servie par le cache de Kong (`Hit`) ou non (`Miss`), 30 s au plus | débogage : une modification du back-office apparaît côté client 30 s plus tard au plus |
 | `Retry-After` | secondes à attendre après un `429` | message à l'utilisateur, réactivation du bouton |
 | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` | état de la limite (routes limitées) | facultatif |
 
