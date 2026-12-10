@@ -40,3 +40,14 @@ groups:
         annotations:
           summary: 'Temps de réponse élevé sur {{ $labels.service }}'
           description: '95e centile : {{ $value | humanize }} ms sur 5 minutes.'
+
+      # Santé des upstreams (SCRUM-126) : Kong a écarté un microservice (santé active ou
+      # passive en échec, ou nom introuvable sur le réseau Docker) et répond 503 à sa place.
+      - alert: MicroserviceEcarte
+        expr: kong_upstream_target_health{state=~"unhealthy|dns_error"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Kong a écarté {{ $labels.upstream }}'
+          description: 'Cible {{ $labels.target }} en état {{ $labels.state }} depuis plus d''une minute.'

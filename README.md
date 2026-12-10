@@ -12,7 +12,8 @@ celle des microservices (SCRUM-108, exigences ENF-04 et ENF-08).
 
 Fait : routage vers chaque microservice et CORS (SCRUM-108) ; vérification des jetons, routes
 d'administration réservées aux rôles autorisés, limitation de débit et journalisation des
-requêtes (SCRUM-109). Reste avant la production : domaines du CORS, adresse IP réelle derrière
+requêtes (SCRUM-109) ; métriques et alertes (SCRUM-127) ; délais, nouvelle tentative et santé
+des microservices (SCRUM-126). Reste avant la production : domaines du CORS, adresse IP réelle derrière
 un répartiteur de charge, seuils issus des tests de charge (voir [Limite de débit](#limite-de-débit)).
 
 ## Stack
@@ -244,9 +245,27 @@ Interface sur http://localhost:9090 (127.0.0.1 seulement), alertes sur `/alerts`
 | `KongIndisponible` | Kong injoignable pendant 1 min |
 | `TauxErreurs5xxEleve` | plus de 5 % de réponses 5xx sur un service pendant 5 min (trafic > 0,1 requête/s) |
 | `TempsDeReponseEleve` | 95e centile au-dessus de 2 s sur un service pendant 10 min |
+| `MicroserviceEcarte` | Kong a écarté un microservice (santé en échec, voir [Résilience](#résilience)) pendant 1 min |
 
 Les alertes s'affichent dans Prometheus ; leur envoi (e-mail, Slack...) demandera un
 Alertmanager et un canal choisi par l'équipe.
+
+## Résilience
+
+Chaque microservice est joint par un upstream Kong (`auth-upstream`, `order-upstream`...) qui
+surveille sa santé (SCRUM-126). Réglages dans `kong.yml` (commentaire d'en-tête) :
+
+| Réglage | Valeur | Effet |
+| ------- | ------ | ----- |
+| Santé active | `GET /v1/health` toutes les 5 s (TCP pour l'Auth et le Catalogue) | 3 échecs : microservice écarté, Kong répond aussitôt `503` ; 2 succès : il revient |
+| Santé passive | 3 erreurs de connexion ou délais dépassés sur le vrai trafic | microservice écarté aussi (les réponses 5xx ne comptent pas) |
+| Délais | connexion 2 s, envoi et réponse 10 s (15 s pour la Commande) | `504` au-delà, au lieu de 60 s par défaut |
+| Nouvelle tentative | 1, après erreur de connexion ou délai dépassé | jamais pour `POST`, `PUT`, `PATCH`, `DELETE` (pas de commande en double) |
+
+Le microservice reçoit toujours son nom et son port en `Host` (`delivery:3002`), comme avant
+les upstreams (`host_header`). L'état de chaque
+upstream est dans les métriques (`kong_upstream_target_health`) et déclenche l'alerte
+`MicroserviceEcarte`.
 
 ## Prérequis
 

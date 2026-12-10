@@ -137,6 +137,7 @@ for svc in auth catalogue order delivery reporting; do
   expect_status "/${svc}/v1/health : 200" 200
   expect_line "/${svc}/v1/health : reçu par ${svc}" "^Name: ${svc}$"
   expect_line "/${svc}/v1/health : transmis en /v1/health" "^GET /v1/health HTTP"
+  expect_line "/${svc}/v1/health : Host ${svc}:<port>, comme sans upstream" "^Host: ${svc}:[0-9]+$"
 done
 
 echo "Chemin et paramètres conservés"
@@ -549,6 +550,42 @@ expect_line "429 journalisés avec leur route" "\"route\":\"auth-writes\".*\"sta
 expect_line "401 journalisés avec leur route" "\"route\":\"order\".*\"status\":401|\"status\":401.*\"route\":\"order\""
 expect_line "requêtes sans route journalisées (404)" "\"uri\":\"\\\\?/inconnu\""
 
+echo "Santé des microservices (upstreams)"
+# Un microservice figé (docker compose pause) accepte encore les connexions mais ne répond
+# plus : sans santé active, chaque requête attendrait le délai de réponse (10 s). Avec, Kong
+# l'écarte après 3 échecs de GET /v1/health (toutes les 5 s) et répond aussitôt 503 ; il le
+# reprend après 2 succès une fois relancé.
+# wait_status <url> <code attendu> <secondes max> : interroge jusqu'au code attendu
+wait_status() {
+  local deadline=$((SECONDS + $3)) code=""
+  while ((SECONDS < deadline)); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$1" || true)"
+    [[ "$code" == "$2" ]] && return 0
+    sleep 1
+  done
+  return 1
+}
+"${COMPOSE[@]}" pause reporting >/dev/null 2>&1
+if wait_status "${BASE}/reporting/v1/health" 503 45; then
+  pass "microservice figé écarté : 503"
+else
+  fail "microservice figé écarté : 503" "toujours pas de 503 après 45 s"
+fi
+response="$(curl -s -o /dev/null -w '%{time_total}' --max-time 5 "${BASE}/reporting/v1/health" || true)"
+if awk -v t="$response" 'BEGIN { exit !(t != "" && t < 1) }'; then
+  pass "microservice écarté : réponse immédiate (${response} s), sans attendre le délai"
+else
+  fail "microservice écarté : réponse immédiate" "temps de réponse ${response} s"
+fi
+request "${BASE}/delivery/v1/health"
+expect_status "les autres microservices restent joignables" 200
+"${COMPOSE[@]}" unpause reporting >/dev/null 2>&1
+if wait_status "${BASE}/reporting/v1/health" 200 30; then
+  pass "microservice relancé : de nouveau joignable"
+else
+  fail "microservice relancé : de nouveau joignable" "toujours pas de 200 après 30 s"
+fi
+
 echo "Métriques Prometheus (port d'état interne)"
 # metrics : corps de GET /metrics sur le port d'état 8100, lu depuis le conteneur Kong
 metrics() {
@@ -563,6 +600,9 @@ response="$(metrics)"
 expect_line "métriques exposées sur le port d'état" "^kong_http_requests_total\\{"
 expect_line "requêtes comptées par service et statut" 'kong_http_requests_total\{service="auth",route="[^"]+",code="429"'
 expect_line "temps de réponse mesurés" "^kong_request_latency_ms_bucket\\{"
+for svc in auth catalogue order delivery reporting; do
+  expect_line "santé de ${svc}-upstream mesurée" "^kong_upstream_target_health\\{upstream=\"${svc}-upstream\".*state=\"healthy\"[^}]*\\} 1"
+done
 expect_no_line "aucun consommateur dans les métriques" "consumer=\"goodfood-auth\""
 request "/metrics par le proxy" "${BASE}/metrics"
 expect_status "métriques jamais servies par le proxy" 404

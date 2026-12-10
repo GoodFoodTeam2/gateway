@@ -30,14 +30,109 @@
 #   - Si le service parent a une route d'écriture (methods), la partie protégée a aussi la
 #     sienne : une route qui précise les méthodes passe avant une route qui n'en précise pas,
 #     quelle que soit la longueur du chemin.
+#
+# Résilience (SCRUM-126) : chaque microservice est joint par un upstream Kong (<nom>-upstream)
+# qui surveille sa santé ; les services Kong pointent vers cet upstream, pas vers le conteneur.
+#   - Santé active : Kong interroge lui-même le microservice toutes les 5 s (GET /v1/health,
+#     ou simple connexion TCP pour l'Auth et le Catalogue, qui n'ont pas de route de santé).
+#     3 échecs : microservice écarté, Kong répond aussitôt 503 au lieu d'attendre un délai
+#     dépassé. 2 succès : il revient.
+#   - Santé passive : 3 erreurs de connexion ou délais dépassés sur le vrai trafic l'écartent
+#     aussi. Les réponses 5xx ne comptent pas : une erreur applicative sur une route ne doit
+#     pas couper tout le service. Jamais de santé passive seule : sans santé active, un
+#     microservice écarté ne revient pas (pas d'API d'administration pour le réactiver).
+#   - Délais : connexion 2 s (même réseau Docker), envoi et réponse 10 s (15 s pour la
+#     Commande, qui appelle Stripe), au lieu de 60 s par défaut.
+#   - Nouvelle tentative : 1 seule, après une erreur de connexion ou un délai dépassé. Kong
+#     (nginx) ne renvoie jamais un POST, PUT, PATCH ou DELETE : pas de commande en double
+#     (vérifié sur kong:3.9.1). Une seule, pour ne pas doubler la charge d'un service lent.
+#   - host_header : le microservice reçoit toujours son nom et son port en Host
+#     (delivery:3002...), comme avant les upstreams, et non le nom de l'upstream.
+# Ces réglages sont repris par chaque service Kong (ancres &resilience et &resilience_order).
 
 _format_version: '3.0'
+
+upstreams:
+  - name: auth-upstream
+    host_header: auth
+    targets:
+      - target: auth:8080
+    healthchecks:
+      active: &active_tcp
+        type: tcp
+        timeout: 2
+        concurrency: 1
+        healthy:
+          interval: 5
+          successes: 2
+        unhealthy:
+          interval: 5
+          tcp_failures: 3
+          timeouts: 3
+      passive: &passive
+        type: http
+        unhealthy:
+          tcp_failures: 3
+          timeouts: 3
+          http_failures: 0
+
+  - name: catalogue-upstream
+    host_header: catalogue
+    targets:
+      - target: catalogue:3000
+    healthchecks:
+      active: *active_tcp
+      passive: *passive
+
+  # Santé de la Commande, de la Livraison et du Reporting : GET /v1/health. Un 503 (base de
+  # données injoignable) écarte le microservice ; la Livraison sans RabbitMQ répond 200
+  # (degraded) et reste joignable.
+  - name: order-upstream
+    host_header: order
+    targets:
+      - target: order:3000
+    healthchecks:
+      active: &active_http
+        type: http
+        http_path: /v1/health
+        timeout: 2
+        concurrency: 1
+        healthy:
+          interval: 5
+          successes: 2
+        unhealthy:
+          interval: 5
+          http_failures: 3
+          tcp_failures: 3
+          timeouts: 3
+      passive: *passive
+
+  - name: delivery-upstream
+    host_header: delivery
+    targets:
+      - target: delivery:3002
+    healthchecks:
+      active: *active_http
+      passive: *passive
+
+  - name: reporting-upstream
+    host_header: reporting
+    targets:
+      - target: reporting:8080
+    healthchecks:
+      active: *active_http
+      passive: *passive
 
 services:
   # Comptes, connexion et rôles (C# / .NET), routes sous /api/... (pas /v1/...).
   # Public : inscription, connexion, renouvellement, mot de passe (/auth/api/auth/...).
   - name: auth
-    url: http://auth:8080
+    url: http://auth-upstream
+    <<: &resilience
+      connect_timeout: 2000
+      write_timeout: 10000
+      read_timeout: 10000
+      retries: 1
     routes:
       - name: auth
         paths:
@@ -59,7 +154,8 @@ services:
 
   # Administration des comptes de l'Auth (attribution des rôles) : administrateurs seulement.
   - name: auth-admin
-    url: http://auth:8080/api/admin/
+    url: http://auth-upstream/api/admin/
+    <<: *resilience
     plugins:
       - &jwt
         name: jwt
@@ -90,7 +186,8 @@ services:
 
   # Restaurants et carte (NestJS) : consultation publique.
   - name: catalogue
-    url: http://catalogue:3000
+    url: http://catalogue-upstream
+    <<: *resilience
     routes:
       - name: catalogue
         paths:
@@ -99,7 +196,8 @@ services:
 
   # Back-office du Catalogue : franchisés et administrateurs.
   - name: catalogue-back-office
-    url: http://catalogue:3000/v1/back-office/
+    url: http://catalogue-upstream/v1/back-office/
+    <<: *resilience
     plugins:
       - *jwt
       - &franchise_or_admin
@@ -116,7 +214,12 @@ services:
   # Panier et commandes (NestJS) : utilisateur connecté, tout rôle. Exceptions publiques :
   # santé (order-health) et webhook de paiement (order-payment-webhook).
   - name: order
-    url: http://order:3000
+    url: http://order-upstream
+    <<: &resilience_order
+      connect_timeout: 2000
+      write_timeout: 10000
+      read_timeout: 15000
+      retries: 1
     plugins:
       - *jwt
       - &any_role
@@ -153,7 +256,8 @@ services:
   # Chemins exacts : /order/v1/cart et ses sous-chemins, pas /order/v1/cartx.
   # Les lectures du panier restent sur la route générale de la Commande.
   - name: order-cart
-    url: http://order:3000/v1/cart
+    url: http://order-upstream/v1/cart
+    <<: *resilience_order
     plugins:
       - *jwt
       - *any_role
@@ -176,7 +280,8 @@ services:
   # administrateurs, est vérifié par la Commande). Écritures non limitées : un restaurant met
   # à jour le statut de nombreuses commandes pendant le service.
   - name: order-back-office
-    url: http://order:3000/v1/back-office/
+    url: http://order-upstream/v1/back-office/
+    <<: *resilience_order
     plugins:
       - *jwt
       - *franchise_or_admin
@@ -194,7 +299,8 @@ services:
   # Santé de la Commande, sans jeton. Lecture seule : une écriture sur ce chemin passe par
   # order-writes (jeton exigé).
   - name: order-health
-    url: http://order:3000/v1/health
+    url: http://order-upstream/v1/health
+    <<: *resilience_order
     routes:
       - name: order-health
         paths:
@@ -209,7 +315,8 @@ services:
   # sans le modifier.
   # Chemin exact (expression régulière) : seul ce chemin échappe au jeton et à la limite.
   - name: order-payment-webhook
-    url: http://order:3000/v1/payments/webhook
+    url: http://order-upstream/v1/payments/webhook
+    <<: *resilience_order
     routes:
       - name: order-payment-webhook
         paths:
@@ -220,7 +327,8 @@ services:
   # Créneaux, livraisons et suivi (Rust). Public : santé et créneaux de livraison
   # (/v1/restaurants/:id/delivery-slots). Axum respecte la casse : préfixes simples.
   - name: delivery
-    url: http://delivery:3002
+    url: http://delivery-upstream
+    <<: *resilience
     routes:
       - name: delivery
         paths:
@@ -230,7 +338,8 @@ services:
   # Suivi, statut, position et réservation d'une livraison : utilisateur connecté, tout rôle
   # (dont le livreur, Courier). La Livraison vérifie qui peut faire quoi.
   - name: delivery-deliveries
-    url: http://delivery:3002/v1/deliveries/
+    url: http://delivery-upstream/v1/deliveries/
+    <<: *resilience
     plugins:
       - *jwt
       - *any_role
@@ -247,7 +356,8 @@ services:
   # delivery-deliveries : son identifiant au milieu du chemin ne peut pas être retiré par
   # strip_path ; la Livraison la refuse à tout autre rôle que Courier (403).
   - name: delivery-available
-    url: http://delivery:3002/v1/deliveries/available
+    url: http://delivery-upstream/v1/deliveries/available
+    <<: *resilience
     plugins:
       - *jwt
       - &courier_only
@@ -262,7 +372,8 @@ services:
         strip_path: true
 
   - name: delivery-mine
-    url: http://delivery:3002/v1/deliveries/mine
+    url: http://delivery-upstream/v1/deliveries/mine
+    <<: *resilience
     plugins:
       - *jwt
       - *courier_only
@@ -274,7 +385,8 @@ services:
 
   # Livraison d'une commande : utilisateur connecté, tout rôle.
   - name: delivery-orders
-    url: http://delivery:3002/v1/orders/
+    url: http://delivery-upstream/v1/orders/
+    <<: *resilience
     plugins:
       - *jwt
       - *any_role
@@ -286,7 +398,8 @@ services:
 
   # Back-office de la Livraison : franchisés et administrateurs.
   - name: delivery-back-office
-    url: http://delivery:3002/v1/back-office/
+    url: http://delivery-upstream/v1/back-office/
+    <<: *resilience
     plugins:
       - *jwt
       - *franchise_or_admin
@@ -298,7 +411,8 @@ services:
 
   # Statistiques (C# / .NET) : franchisés et administrateurs (tableaux de bord), sauf la santé.
   - name: reporting
-    url: http://reporting:8080
+    url: http://reporting-upstream
+    <<: *resilience
     plugins:
       - *jwt
       - *franchise_or_admin
@@ -309,7 +423,8 @@ services:
         strip_path: true
 
   - name: reporting-health
-    url: http://reporting:8080/v1/health
+    url: http://reporting-upstream/v1/health
+    <<: *resilience
     routes:
       - name: reporting-health
         paths:
@@ -369,11 +484,13 @@ plugins:
   # temps de réponse (Kong et microservice). Exposées uniquement sur le port d'état 8100,
   # interne au réseau Docker (KONG_STATUS_LISTEN), jamais par le proxy (localhost:8000).
   # Aucun consommateur ni donnée personnelle dans les étiquettes.
+  # Santé des upstreams (SCRUM-126) : kong_upstream_target_health, un microservice écarté
+  # déclenche l'alerte MicroserviceEcarte (monitoring/alerts.yml).
   - name: prometheus
     config:
       status_code_metrics: true
       latency_metrics: true
-      upstream_health_metrics: false
+      upstream_health_metrics: true
       bandwidth_metrics: false
       per_consumer: false
 
