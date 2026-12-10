@@ -57,8 +57,7 @@ limitation de débit, journalisation), SCRUM-127 (métriques, alertes), SCRUM-12
   routé par le proxy), sans `per_consumer`. Prometheus et alertes dans `monitoring/`
   (`prom/prometheus:v3.5.0`), vérifiés par `promtool` en CI.
 - Résilience (SCRUM-126) : chaque microservice est un `upstream` (`<nom>-upstream`, avec
-  `host_header` = nom du microservice) avec santé active (`/v1/health`, TCP pour l'Auth et le
-  Catalogue) et passive (connexion et délais seulement, jamais les 5xx). Jamais de santé
+  `host_header` = nom du microservice) avec santé active (`/v1/health`) et passive (connexion et délais seulement, jamais les 5xx). Jamais de santé
   passive sans santé active : sans API d'administration, une cible écartée ne reviendrait
   pas. Tout service Kong pointe vers l'upstream (`http://order-upstream/v1/cart`) et reprend
   les délais par fusion YAML (`<<: *resilience`, `*resilience_order` pour la Commande). Kong

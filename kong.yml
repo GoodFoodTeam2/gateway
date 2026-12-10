@@ -33,8 +33,7 @@
 #
 # Résilience (SCRUM-126) : chaque microservice est joint par un upstream Kong (<nom>-upstream)
 # qui surveille sa santé ; les services Kong pointent vers cet upstream, pas vers le conteneur.
-#   - Santé active : Kong interroge lui-même le microservice toutes les 5 s (GET /v1/health,
-#     ou simple connexion TCP pour l'Auth et le Catalogue, qui n'ont pas de route de santé).
+#   - Santé active : Kong interroge lui-même le microservice toutes les 5 s (GET /v1/health).
 #     3 échecs : microservice écarté, Kong répond aussitôt 503 au lieu d'attendre un délai
 #     dépassé. 2 succès : il revient.
 #   - Santé passive : 3 erreurs de connexion ou délais dépassés sur le vrai trafic l'écartent
@@ -53,44 +52,12 @@
 _format_version: '3.0'
 
 upstreams:
+  # Santé de chaque microservice : GET /v1/health. Un 503 (base de données injoignable)
+  # écarte le microservice ; la Livraison sans RabbitMQ répond 200 (degraded) et reste joignable.
   - name: auth-upstream
     host_header: auth
     targets:
       - target: auth:8080
-    healthchecks:
-      active: &active_tcp
-        type: tcp
-        timeout: 2
-        concurrency: 1
-        healthy:
-          interval: 5
-          successes: 2
-        unhealthy:
-          interval: 5
-          tcp_failures: 3
-          timeouts: 3
-      passive: &passive
-        type: http
-        unhealthy:
-          tcp_failures: 3
-          timeouts: 3
-          http_failures: 0
-
-  - name: catalogue-upstream
-    host_header: catalogue
-    targets:
-      - target: catalogue:3000
-    healthchecks:
-      active: *active_tcp
-      passive: *passive
-
-  # Santé de la Commande, de la Livraison et du Reporting : GET /v1/health. Un 503 (base de
-  # données injoignable) écarte le microservice ; la Livraison sans RabbitMQ répond 200
-  # (degraded) et reste joignable.
-  - name: order-upstream
-    host_header: order
-    targets:
-      - target: order:3000
     healthchecks:
       active: &active_http
         type: http
@@ -105,6 +72,27 @@ upstreams:
           http_failures: 3
           tcp_failures: 3
           timeouts: 3
+      passive: &passive
+        type: http
+        unhealthy:
+          tcp_failures: 3
+          timeouts: 3
+          http_failures: 0
+
+  - name: catalogue-upstream
+    host_header: catalogue
+    targets:
+      - target: catalogue:3000
+    healthchecks:
+      active: *active_http
+      passive: *passive
+
+  - name: order-upstream
+    host_header: order
+    targets:
+      - target: order:3000
+    healthchecks:
+      active: *active_http
       passive: *passive
 
   - name: delivery-upstream

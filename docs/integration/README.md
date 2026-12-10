@@ -23,8 +23,7 @@ Conventions communes, en bref :
   les routes protégées ; back-offices réservés à `Franchise` et `Admin`. Les services vérifient
   toujours le jeton et les droits fins.
 - Appels entre services en direct (`http://catalogue:3000`), pas par Kong.
-- Santé surveillée par Kong (SCRUM-126) : `GET /v1/health` toutes les 5 s (simple connexion TCP
-  tant que l'Auth et le Catalogue n'ont pas de route de santé). Elle doit répondre `200` vite
+- Santé surveillée par Kong (SCRUM-126) : `GET /v1/health` toutes les 5 s. Elle doit répondre `200` vite
   (moins de 2 s) et `503` seulement si le service est vraiment inutilisable (base injoignable) :
   après 3 échecs, Kong répond `503` à la place du service jusqu'à 2 succès. Réponse attendue en
   moins de 10 s (15 s pour la Commande), sinon `504`.
