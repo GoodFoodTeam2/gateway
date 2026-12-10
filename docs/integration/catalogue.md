@@ -9,7 +9,7 @@ Le microservice Catalogue est exposé par Kong sous **`/catalogue/`** : `http://
 
 - [ ] Ajouter le réseau `goodfood` (alias `catalogue`) dans `docker-compose.yml` (bloc ci-dessous).
 - [ ] Vérifier que `enableCors` n'est pas activé (aujourd'hui : non activé, à garder ainsi).
-- [ ] Écrire `X-Kong-Request-Id` dans les logs de chaque requête.
+- [x] Écrire `X-Kong-Request-Id` dans les logs de chaque requête (PR #9).
 - [ ] README : section « Accès par Kong » (URL `http://localhost:8000/catalogue/v1/...`).
 - [x] Aligner la vérification des jetons sur le contrat de l'Auth (section « Jetons et rôles ») :
   HS256 avec `JWT_SIGNING_KEY`, rôles `Admin` / `Franchise` / `Client`
