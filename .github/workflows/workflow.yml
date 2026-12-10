@@ -27,6 +27,13 @@ jobs:
             -v "$PWD/plugins:/kong/plugins:ro" \
             -v "$PWD/kong.yml:/kong.yml:ro" kong:3.9.1 kong config parse /kong.yml
 
+      - name: Validate monitoring config
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro" \
+            prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+
       - name: Lint test script
         run: shellcheck tests/smoke.sh scripts/start-kong.sh
 

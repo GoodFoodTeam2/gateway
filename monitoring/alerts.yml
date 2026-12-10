@@ -1,0 +1,42 @@
+# Règles d'alerte (SCRUM-127), à partir des métriques de Kong : elles couvrent tous les
+# microservices sans les modifier. Visibles sur http://localhost:9090/alerts.
+groups:
+  - name: goodfood-gateway
+    rules:
+      - alert: KongIndisponible
+        expr: up{job="kong"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Kong ne répond plus à Prometheus
+          description: Le port d'état kong:8100 est injoignable depuis plus d'une minute.
+
+      # Plus de 5 % de réponses 5xx sur un service, avec un trafic minimal (pas d'alerte
+      # pour une seule erreur sur deux requêtes).
+      - alert: TauxErreurs5xxEleve
+        expr: |
+          (
+            sum by (service) (rate(kong_http_requests_total{code=~"5.."}[5m]))
+            / sum by (service) (rate(kong_http_requests_total[5m]))
+          ) > 0.05
+          and sum by (service) (rate(kong_http_requests_total[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Trop d''erreurs 5xx sur {{ $labels.service }}'
+          description: '{{ $value | humanizePercentage }} de réponses 5xx sur 5 minutes.'
+
+      # 95 % des requêtes d'un service doivent répondre en moins de 2 s (Kong compris).
+      - alert: TempsDeReponseEleve
+        expr: |
+          histogram_quantile(0.95,
+            sum by (service, le) (rate(kong_request_latency_ms_bucket[5m]))
+          ) > 2000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Temps de réponse élevé sur {{ $labels.service }}'
+          description: '95e centile : {{ $value | humanize }} ms sur 5 minutes.'

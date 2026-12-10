@@ -1,0 +1,27 @@
+# Supervision (SCRUM-127) : Prometheus collecte les métriques de Kong et évalue les règles
+# d'alerte (alerts.yml). Lancé à part, après Kong :
+#   docker compose -f monitoring/docker-compose.yml up -d
+# Interface : http://localhost:9090 (alertes : /alerts). Port lié à 127.0.0.1 seulement.
+name: goodfood-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - '127.0.0.1:${PROMETHEUS_EXPOSED_PORT:-9090}:9090'
+    networks:
+      - goodfood
+
+volumes:
+  prometheus-data:
+
+networks:
+  goodfood:
+    name: goodfood
