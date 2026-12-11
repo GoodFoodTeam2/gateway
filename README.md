@@ -257,7 +257,7 @@ surveille sa santé (SCRUM-126). Réglages dans `kong.yml` (commentaire d'en-tê
 
 | Réglage | Valeur | Effet |
 | ------- | ------ | ----- |
-| Santé active | `GET /v1/health` toutes les 5 s (TCP pour l'Auth et le Catalogue) | 3 échecs : microservice écarté, Kong répond aussitôt `503` ; 2 succès : il revient |
+| Santé active | `GET /v1/health` toutes les 5 s | 3 échecs : microservice écarté, Kong répond aussitôt `503` ; 2 succès : il revient |
 | Santé passive | 3 erreurs de connexion ou délais dépassés sur le vrai trafic | microservice écarté aussi (les réponses 5xx ne comptent pas) |
 | Délais | connexion 2 s, envoi et réponse 10 s (15 s pour la Commande) | `504` au-delà, au lieu de 60 s par défaut |
 | Nouvelle tentative | 1, après erreur de connexion ou délai dépassé | jamais pour `POST`, `PUT`, `PATCH`, `DELETE` (pas de commande en double) |

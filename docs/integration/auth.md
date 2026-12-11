@@ -8,7 +8,7 @@ Le microservice Auth est exposé par Kong sous **`/auth/`** : `http://localhost:
 ## Ce qu'il faut faire dans ce repo
 
 - [x] Dans le `docker-compose.yml` : réseau `goodfood` (alias `auth`) sur le service `api`, port interne 8080 (PR #2).
-- [ ] Une route de santé sans authentification (`GET /v1/health` ou `/api/health`) : la signaler à l'équipe gateway.
+- [x] Route de santé sans authentification `GET /v1/health` (SCRUM-126), surveillée par Kong toutes les 5 s.
 - [ ] Pas de CORS dans ASP.NET Core (`UseCors`) ; `UseForwardedHeaders` limité à Kong.
 - [ ] Écrire `X-Kong-Request-Id` dans les logs de chaque requête.
 - [x] Format du jeton fixé (SCRUM-93) : Kong le vérifie (section « Jetons et rôles »).
