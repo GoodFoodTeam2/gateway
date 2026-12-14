@@ -35,7 +35,7 @@ jobs:
             prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
 
       - name: Lint test script
-        run: shellcheck tests/smoke.sh scripts/start-kong.sh
+        run: shellcheck tests/smoke.sh tests/event-bus.sh scripts/start-kong.sh
 
   # Démarre Kong avec de faux microservices et vérifie le routage, le CORS, les jetons, les
   # rôles, la limite de débit et le journal
@@ -48,3 +48,15 @@ jobs:
 
       - name: Run smoke tests
         run: ./tests/smoke.sh
+
+  # Démarre l'Event Bus commun (RabbitMQ) et vérifie la topologie de docs/EVENTS.md :
+  # identifiants, routage par type, persistance après redémarrage, file d'erreurs
+  event-bus:
+    runs-on: ubuntu-latest
+    needs: validate
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Run event bus tests
+        run: ./tests/event-bus.sh

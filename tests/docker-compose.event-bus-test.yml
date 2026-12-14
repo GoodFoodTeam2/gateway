@@ -1,0 +1,13 @@
+# Environnement des tests du bus (tests/event-bus.sh), ajouté à docker-compose.yml :
+#   docker compose -p goodfood-event-bus-test -f docker-compose.yml -f tests/docker-compose.event-bus-test.yml up -d --wait event-bus
+#
+# Réseau et ports dédiés : pas de conflit avec un bus ou des services lancés en local.
+
+services:
+  event-bus:
+    ports: !override
+      - '${EVENT_BUS_TEST_MANAGEMENT_PORT:-15690}:15672'
+
+networks:
+  goodfood:
+    name: goodfood-event-bus-test
