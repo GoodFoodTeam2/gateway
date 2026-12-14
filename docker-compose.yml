@@ -45,6 +45,37 @@ services:
       timeout: 5s
       retries: 12
 
+  # Event Bus commun (SCRUM-110) : RabbitMQ partagé par les microservices, exchange
+  # goodfood.events. Conventions et catalogue des événements : docs/EVENTS.md.
+  # Alias event-bus (et non rabbitmq) : chaque dépôt de service garde son propre RabbitMQ
+  # nommé rabbitmq pour travailler seul ; deux hôtes rabbitmq seraient ambigus pour l'API.
+  event-bus:
+    image: rabbitmq:4.2.1-management-alpine
+    hostname: event-bus
+    environment:
+      # Identifiants de développement local (valeurs par défaut publiques, pas des secrets)
+      RABBITMQ_DEFAULT_USER: ${EVENT_BUS_USER:-goodfood}
+      RABBITMQ_DEFAULT_PASS: ${EVENT_BUS_PASSWORD:-goodfood}
+    ports:
+      # 5672 à 5674 sont pris par les RabbitMQ de la Commande, de la Livraison et du Reporting
+      - '${EVENT_BUS_EXPOSED_PORT:-5670}:5672'
+      - '${EVENT_BUS_MANAGEMENT_EXPOSED_PORT:-15670}:15672'
+    volumes:
+      # Messages persistants et files durables conservés d'un redémarrage à l'autre
+      - event-bus-data:/var/lib/rabbitmq
+    networks:
+      goodfood:
+        aliases:
+          - event-bus
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'check_port_connectivity']
+      interval: 5s
+      timeout: 10s
+      retries: 24
+
+volumes:
+  event-bus-data:
+
 # Réseau partagé par les microservices GoodFood : chaque dépôt le déclare sous le même nom
 # et y rattache son API avec un alias (catalogue, order, delivery...). Créé par le premier
 # projet démarré, quel qu'il soit.

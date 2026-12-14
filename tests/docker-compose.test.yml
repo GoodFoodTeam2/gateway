@@ -15,6 +15,11 @@ services:
     ports: !override
       - '${KONG_TEST_PORT:-18000}:8000'
 
+  # Event Bus : non publié sur l'hôte pendant les tests de Kong (pas de conflit avec un bus
+  # déjà lancé en local). Testé à part par tests/event-bus.sh.
+  event-bus:
+    ports: !reset []
+
   auth:
     <<: *echo
     command: ['--name', 'auth', '--port', '8080']

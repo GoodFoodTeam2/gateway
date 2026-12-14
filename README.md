@@ -6,6 +6,9 @@ celle des microservices (SCRUM-108, exigences ENF-04 et ENF-08).
 
 > Conventions de branches, commits et PR : voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
+> **Événements entre microservices** : RabbitMQ commun (service `event-bus`), conventions et
+> catalogue des événements dans [docs/EVENTS.md](docs/EVENTS.md).
+
 > **Intégrer un repo à Kong** : une fiche par repo dans [docs/integration/](docs/integration/README.md)
 > (syntaxe des routes, réseau Docker, ports, en-têtes, limite de débit), à copier dans le repo
 > concerné sous `docs/API-GATEWAY.md`.
@@ -13,7 +16,7 @@ celle des microservices (SCRUM-108, exigences ENF-04 et ENF-08).
 Fait : routage vers chaque microservice et CORS (SCRUM-108) ; vérification des jetons, routes
 d'administration réservées aux rôles autorisés, limitation de débit et journalisation des
 requêtes (SCRUM-109) ; métriques et alertes (SCRUM-127) ; délais, nouvelle tentative et santé
-des microservices (SCRUM-126). Reste avant la production : domaines du CORS, adresse IP réelle derrière
+des microservices (SCRUM-126) ; Event Bus commun et catalogue des événements (SCRUM-110). Reste avant la production : domaines du CORS, adresse IP réelle derrière
 un répartiteur de charge, seuils issus des tests de charge (voir [Limite de débit](#limite-de-débit)).
 
 ## Stack
@@ -24,6 +27,7 @@ un répartiteur de charge, seuils issus des tests de charge (voir [Limite de dé
 | Configuration  | Déclarative, sans base de données : [`kong.yml`](kong.yml)  |
 | Jetons         | Plugin `jwt` de Kong + plugin maison [`goodfood-jwt-claims`](plugins/kong/plugins/goodfood-jwt-claims/handler.lua) (audience, rôle) |
 | Démarrage      | [`scripts/start-kong.sh`](scripts/start-kong.sh) : ajoute la clé de vérification des jetons, lue dans `.env` |
+| Event Bus      | RabbitMQ 4.2 (`rabbitmq:4.2.1-management-alpine`), exchange `goodfood.events` : [docs/EVENTS.md](docs/EVENTS.md) |
 | Environnement  | Docker Compose, réseau partagé `goodfood`                   |
 | Tests          | Script de bout en bout [`tests/smoke.sh`](tests/smoke.sh) (curl, openssl) |
 | CI             | GitHub Actions : validation de `kong.yml`, ShellCheck, tests |
@@ -294,6 +298,11 @@ curl http://localhost:8000/catalogue/v1/restaurants/<id>
 
 Après une modification de `kong.yml`, du plugin ou de la clé : `docker compose up -d --force-recreate kong`.
 
+Le même `docker compose up -d` démarre l'**Event Bus** commun (RabbitMQ, service `event-bus`) :
+`event-bus:5672` sur le réseau `goodfood`, `localhost:5670` depuis l'hôte, console sur
+<http://localhost:15670> (`goodfood` / `goodfood` par défaut, `EVENT_BUS_*` dans `.env`). Pour y
+brancher la Commande, la Livraison et le Reporting : [docs/EVENTS.md](docs/EVENTS.md#brancher-un-service-sur-le-bus-commun).
+
 L'API d'administration de Kong est désactivée (`KONG_ADMIN_LISTEN=off`) : la configuration ne
 change que par `kong.yml`, versionné dans ce dépôt.
 
@@ -357,10 +366,24 @@ il ne gêne pas un environnement de développement déjà lancé. Il vérifie :
 - la fermeture de l'API d'administration ;
 - le refus de démarrer sans clé de signature valide.
 
-Les jetons de test sont signés par le script (openssl) avec une clé propre aux tests.
+Les jetons de test sont signés par le script (openssl) avec une clé propre aux tests. Le bus
+démarre aussi, sans port publié sur l'hôte.
 
 Les tests de limite de débit envoient environ 260 requêtes dans la même minute ; s'il
 reste moins de 15 s dans la minute courante, le script attend la suivante.
+
+Event Bus :
+
+```bash
+./tests/event-bus.sh          # bus de test, vérifications, puis arrêt
+```
+
+Le script démarre le RabbitMQ du `docker-compose.yml` sur un réseau dédié
+(`goodfood-event-bus-test`) et le port 15690 (`EVENT_BUS_TEST_MANAGEMENT_PORT`), applique la
+topologie de [docs/EVENTS.md](docs/EVENTS.md) comme un service, et vérifie : identifiants
+(compte `guest` supprimé), exchange `goodfood.events` (déclaration identique acceptée,
+différente refusée), routage par type, message persistant conservé après redémarrage du
+broker, message refusé envoyé dans la file d'erreurs.
 
 Validation seule de la configuration :
 
