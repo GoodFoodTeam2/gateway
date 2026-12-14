@@ -16,7 +16,8 @@ celle des microservices (SCRUM-108, exigences ENF-04 et ENF-08).
 Fait : routage vers chaque microservice et CORS (SCRUM-108) ; vérification des jetons, routes
 d'administration réservées aux rôles autorisés, limitation de débit et journalisation des
 requêtes (SCRUM-109) ; métriques et alertes (SCRUM-127) ; délais, nouvelle tentative et santé
-des microservices (SCRUM-126) ; Event Bus commun et catalogue des événements (SCRUM-110). Reste avant la production : domaines du CORS, adresse IP réelle derrière
+des microservices (SCRUM-126) ; Event Bus commun et catalogue des événements (SCRUM-110) ;
+fiabilité des échanges asynchrones et supervision du bus (SCRUM-111). Reste avant la production : domaines du CORS, adresse IP réelle derrière
 un répartiteur de charge, seuils issus des tests de charge (voir [Limite de débit](#limite-de-débit)).
 
 ## Stack
@@ -250,6 +251,15 @@ Interface sur http://localhost:9090 (127.0.0.1 seulement), alertes sur `/alerts`
 | `TauxErreurs5xxEleve` | plus de 5 % de réponses 5xx sur un service pendant 5 min (trafic > 0,1 requête/s) |
 | `TempsDeReponseEleve` | 95e centile au-dessus de 2 s sur un service pendant 10 min |
 | `MicroserviceEcarte` | Kong a écarté un microservice (santé en échec, voir [Résilience](#résilience)) pendant 1 min |
+| `EventBusIndisponible` | Event Bus (RabbitMQ) injoignable pendant 1 min |
+| `MessagesEnFileDErreurs` | au moins un message refusé dans une file d'erreurs pendant 1 min |
+| `ConsommateurAbsent` | file d'un service sans consommateur pendant 5 min |
+| `FileEnRetard` | plus de 100 messages en attente dans une file de service pendant 10 min |
+
+Les alertes de l'Event Bus (SCRUM-111) viennent du plugin `rabbitmq_prometheus` du bus
+(`event-bus:15692`, réseau `goodfood` seulement, jamais publié). Que faire pour chacune, et
+comment traiter un message en file d'erreurs : [docs/EVENTS.md](docs/EVENTS.md#fiabilité--pannes-preuves-et-supervision).
+Les règles sont testées par `promtool test rules monitoring/alerts.test.yml` (CI).
 
 Les alertes s'affichent dans Prometheus ; leur envoi (e-mail, Slack...) demandera un
 Alertmanager et un canal choisi par l'équipe.
@@ -383,7 +393,7 @@ Le script démarre le RabbitMQ du `docker-compose.yml` sur un réseau dédié
 topologie de [docs/EVENTS.md](docs/EVENTS.md) comme un service, et vérifie : identifiants
 (compte `guest` supprimé), exchange `goodfood.events` (déclaration identique acceptée,
 différente refusée), routage par type, message persistant conservé après redémarrage du
-broker, message refusé envoyé dans la file d'erreurs.
+broker, message refusé envoyé dans la file d'erreurs, métriques lues par les alertes.
 
 Validation seule de la configuration :
 
