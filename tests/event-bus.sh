@@ -4,7 +4,8 @@
 # Démarre le RabbitMQ du docker-compose.yml sur un réseau et un port dédiés, applique la
 # topologie décrite dans docs/EVENTS.md comme le ferait un service (exchange goodfood.events,
 # file quorum avec file d'erreurs) par l'API HTTP de gestion, puis vérifie : identifiants,
-# routage par type, persistance après redémarrage du broker, file d'erreurs.
+# routage par type, persistance après redémarrage du broker, file d'erreurs, et métriques
+# lues par les alertes de monitoring/alerts.yml.
 #
 #   ./tests/event-bus.sh          lance le bus, les tests, puis l'arrête
 #   KEEP=1 ./tests/event-bus.sh   laisse le bus démarré (débogage)
@@ -146,6 +147,20 @@ expect_body "message reçu intact par le consommateur" '0193a5b0-7c1e-7000-8000-
 expect_body "propriétés AMQP conservées" '"message_id":"0193a5b0-7c1e-7000-8000-000000000001"'
 wait_for_messages "$DEAD_LETTER" 1
 expect_body "message refusé dans la file d'erreurs" '"messages":1,'
+
+echo "Métriques pour la supervision (monitoring/alerts.yml)"
+# Lues depuis le conteneur : le port 15692 n'est publié ni sur l'hôte ni par Kong
+metrics="$("${COMPOSE[@]}" exec -T event-bus wget -qO- \
+  'http://127.0.0.1:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count' || true)"
+expect_metric() {
+  if grep -qF -- "$2" <<<"$metrics"; then pass "$1"; else fail "$1" "« $2 » absent des métriques"; fi
+}
+expect_metric "messages de la file d'erreurs (MessagesEnFileDErreurs)" \
+  "rabbitmq_detailed_queue_messages{vhost=\"/\",queue=\"${DEAD_LETTER}\"} 1"
+expect_metric "consommateurs d'une file (ConsommateurAbsent)" \
+  "rabbitmq_detailed_queue_consumers{vhost=\"/\",queue=\"${QUEUE}\"} 0"
+expect_metric "messages en attente d'une file (FileEnRetard)" \
+  "rabbitmq_detailed_queue_messages_ready{vhost=\"/\",queue=\"${QUEUE}\"} 0"
 
 echo
 echo "${passed} vérification(s) réussie(s), ${failures} échec(s)"
