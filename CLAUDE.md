@@ -7,7 +7,8 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 **API Gateway** de GoodFood : Kong Gateway 3.9 open source (`kong:3.9.1`), en mode sans base
 de données. Toute la configuration est dans [`kong.yml`](kong.yml) ; lancement, routes et
 réseau : [README.md](README.md). Fait : SCRUM-108 (routage, CORS), SCRUM-109 (jetons, rôles,
-limitation de débit, journalisation), SCRUM-127 (métriques, alertes), SCRUM-126 (résilience). Format des jetons fixé par l'Auth (SCRUM-93) : JWT HS256,
+limitation de débit, journalisation), SCRUM-127 (métriques, alertes), SCRUM-126 (résilience), SCRUM-110 (Event Bus commun et
+catalogue des événements, [`docs/EVENTS.md`](docs/EVENTS.md)). Format des jetons fixé par l'Auth (SCRUM-93) : JWT HS256,
 `iss` `GoodFood.Auth`, `aud` `GoodFood.Services`, `sub`, `role` (`Client`, `Franchise`, `Admin`,
 `Courier`, `InternalService`), `restaurant_id` pour un franchisé.
 
@@ -68,6 +69,13 @@ limitation de débit, journalisation), SCRUM-127 (métriques, alertes), SCRUM-12
   (back-office, Commande...) : la clé n'inclut pas l'utilisateur. Santé du Catalogue sur un
   service sans cache (`catalogue-health`).
 - API d'administration désactivée : la configuration ne change que par `kong.yml`.
+- Event Bus (SCRUM-110) : service `event-bus` (`rabbitmq:4.2.1-management-alpine`), alias
+  `event-bus` sur `goodfood` (jamais `rabbitmq` : chaque service garde son RabbitMQ `rabbitmq`
+  pour travailler seul), ports hôte 5670 / 15670. Pas de fichier de définitions : il
+  supprimerait l'utilisateur par défaut ; chaque service déclare lui-même `goodfood.events`
+  et ses files. `docs/EVENTS.md` est le contrat commun : tout nouvel événement, champ ou
+  consommateur y est décrit avant d'être codé dans les services. Vérifié par
+  `tests/event-bus.sh` (API HTTP de gestion, curl).
 - Les microservices vérifient encore eux-mêmes les jetons et les droits fins (un client ne
   voit que ses données, un franchisé que son restaurant) : Kong ne remplace pas ces contrôles.
 
@@ -78,8 +86,8 @@ limitation de débit, journalisation), SCRUM-127 (métriques, alertes), SCRUM-12
 - Commits au format Conventional Commits, en français, avec la référence Jira.
 - Documentation et messages en français.
 - Avant de proposer une PR, lancer les vérifications de la CI (`.github/workflows/workflow.yml`) :
-  validation de `kong.yml` (`kong config parse`), ShellCheck sur `tests/smoke.sh`, puis
-  `./tests/smoke.sh`. Ne jamais présenter un changement comme terminé sans les avoir lancées
+  validation de `kong.yml` (`kong config parse`), ShellCheck sur `tests/smoke.sh` et
+  `tests/event-bus.sh`, puis `./tests/smoke.sh` et `./tests/event-bus.sh`. Ne jamais présenter un changement comme terminé sans les avoir lancées
   et en avoir lu le résultat.
 - Toute route ou tout plugin ajouté s'accompagne de vérifications dans `tests/smoke.sh`
   (cas nominal et cas refusé). Ne jamais supprimer ni affaiblir une vérification pour faire
@@ -87,7 +95,8 @@ limitation de débit, journalisation), SCRUM-127 (métriques, alertes), SCRUM-12
 - Uniquement les plugins de Kong open source (pas `openid-connect`, `jwt-signer`... réservés
   à Kong Enterprise), plus le plugin maison `goodfood-jwt-claims`. Préférer un plugin open
   source existant à du code maison.
-- Versions d'images figées (`kong:3.9.1`, `traefik/whoami:v1.11.0`), jamais `latest`.
+- Versions d'images figées (`kong:3.9.1`, `traefik/whoami:v1.11.0`,
+  `rabbitmq:4.2.1-management-alpine`), jamais `latest`.
 - Aucun secret dans le dépôt ; logs sans données personnelles ni jetons (ENF-05).
 - Un changement de préfixe ou de route casse les fronts : le signaler.
 - Fiches d'intégration des repos (`docs/integration/`) : les mettre à jour dans la même PR

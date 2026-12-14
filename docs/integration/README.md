@@ -23,6 +23,8 @@ Conventions communes, en bref :
   les routes protégées ; back-offices réservés à `Franchise` et `Admin`. Les services vérifient
   toujours le jeton et les droits fins.
 - Appels entre services en direct (`http://catalogue:3000`), pas par Kong.
+- Échanges asynchrones par l'Event Bus commun (`amqp://…@event-bus:5672`), selon les
+  conventions et le catalogue de [../EVENTS.md](../EVENTS.md).
 - Santé surveillée par Kong (SCRUM-126) : `GET /v1/health` toutes les 5 s (simple connexion TCP
   tant que l'Auth et le Catalogue n'ont pas de route de santé). Elle doit répondre `200` vite
   (moins de 2 s) et `503` seulement si le service est vraiment inutilisable (base injoignable) :
