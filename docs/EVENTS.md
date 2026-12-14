@@ -12,6 +12,7 @@ proposé ici (PR sur ce dépôt), puis codé dans les services concernés.
 - [Versions et compatibilité](#versions-et-compatibilité)
 - [Publier](#publier)
 - [Consommer](#consommer)
+- [Fiabilité : pannes, preuves et supervision](#fiabilité--pannes-preuves-et-supervision)
 - [Catalogue](#catalogue)
 - [Modules de référence par langage](#modules-de-référence-par-langage)
 - [Brancher un service sur le bus commun](#brancher-un-service-sur-le-bus-commun)
@@ -167,6 +168,69 @@ Règles :
   besoin ; le Reporting ne les copie pas.
 - Reconnexion automatique au broker ; déclaration de la topologie (exchange, file, file
   d'erreurs, liaisons) à chaque connexion.
+
+## Fiabilité : pannes, preuves et supervision
+
+Objectif (SCRUM-111, ENF-01, ENF-03) : les échanges asynchrones résistent aux pannes
+partielles, **aucun événement n'est perdu**. Les règles des sections [Publier](#publier) et
+[Consommer](#consommer) y suffisent ; cette section relie chaque garantie à son code et à ses
+tests, puis décrit la supervision.
+
+### Garanties et tests
+
+| Garantie | Commande (NestJS) | Livraison (Rust) | Reporting (C#) | Bus (`gateway`) |
+| --- | --- | --- | --- | --- |
+| Message persistant, confirmé par le broker | `event-bus.publisher.spec.ts` : « publie un message persistant… » | `relay.rs` (*publisher confirms*, `delivery_mode` 2) ; `tests/api/publication.rs` | — (ne publie pas) | `tests/event-bus.sh` : message conservé après redémarrage du broker |
+| Événement jamais perdu si RabbitMQ tombe (outbox) | `order-events.relay.spec.ts` : « garde l'événement en attente si RabbitMQ est indisponible, puis le republie » | `outbox.rs` (`retry_delay`) ; `publication.rs` : `an_event_is_claimed_by_one_relay_at_a_time` | — | — |
+| Accusé de réception après traitement | — (ne consomme pas) | `consumer.rs` (ack manuel) | `ActivityEventsConsumer` (`autoAck: false`) | — |
+| Nouvel essai si une dépendance est indisponible | — | `handler.rs` : `backoff_doubles_up_to_max` | `RetriesUntilMongoDbIsBackWithoutLosingTheMessage` (MongoDB coupé puis rétabli : message gardé, puis traité sans perte) | — |
+| File d'erreurs pour les messages invalides | — | `tests/api/events.rs` : `unreadable_message_is_sent_to_dead_letter`, `incoherent_slot_is_refused_and_sent_to_dead_letter` | `SendsAnInvalidMessageToTheDeadLetterQueue` | `tests/event-bus.sh` : message refusé routé vers la file d'erreurs |
+| Remises en file limitées | — | `status_change_without_delivery_ends_in_dead_letter_after_retries` | — (pas de remise en file : nouvel essai sur place) | — |
+| Traitement idempotent | — | `replayed_events_do_not_duplicate_delivery` | `IgnoresAnEventReceivedTwice` | — |
+| Ordre d'arrivée indifférent | — | remise en file si la livraison n'existe pas encore | `CompletesTheViewWhenEventsArriveOutOfOrder` | — |
+
+### Scénarios de panne
+
+| Panne | Effet | Retour à la normale |
+| --- | --- | --- |
+| RabbitMQ arrêté | les producteurs gardent les événements dans leur outbox ; les consommateurs se reconnectent en boucle ; alerte `EventBusIndisponible` | au retour du broker, les relais publient l'outbox dans l'ordre ; les messages persistants des files sont toujours là |
+| Service consommateur arrêté (ou planté pendant un traitement) | les messages s'accumulent dans sa file ; un message en cours, non acquitté, est rendu à la file ; alerte `ConsommateurAbsent` | au redémarrage, le service traite la file ; un message déjà traité mais pas encore acquitté est reconnu (idempotence) |
+| Base d'un consommateur indisponible | le message en cours est réessayé sur place (attente croissante jusqu'à 30 s), les suivants attendent ; alerte `FileEnRetard` si cela dure | traitement repris au retour de la base, sans perte |
+| Base d'un producteur indisponible | le changement métier échoue (transaction) : pas d'événement sans changement, ni l'inverse | — |
+| Message invalide ou contrat non respecté | refusé vers la file d'erreurs, log `ERROR` avec la raison ; alerte `MessagesEnFileDErreurs` | examen à la main (ci-dessous) |
+| Message reçu deux fois | sans effet la seconde fois | — |
+
+### Supervision
+
+Prometheus (`monitoring/`, voir le [README](../README.md#supervision-métriques-et-alertes)) lit les métriques de
+RabbitMQ (plugin `rabbitmq_prometheus`, `event-bus:15692`, réseau interne uniquement) :
+
+| Alerte | Condition | Que faire |
+| --- | --- | --- |
+| `EventBusIndisponible` | bus injoignable pendant 1 min | relancer `event-bus` (`docker compose up -d event-bus`) ; rien n'est perdu |
+| `MessagesEnFileDErreurs` | au moins un message dans une file `*.dead-letter` pendant 1 min | examiner le message (ci-dessous) |
+| `ConsommateurAbsent` | file d'un service sans consommateur pendant 5 min | vérifier que le service tourne et joint le bus (logs, `GET /v1/health`) |
+| `FileEnRetard` | plus de 100 messages en attente dans une file de service pendant 10 min | chercher la dépendance indisponible dans les logs `WARN` du service |
+
+Règles testées par `promtool test rules monitoring/alerts.test.yml` (CI). Les noms des
+métriques sont vérifiés sur un vrai RabbitMQ par `tests/event-bus.sh`.
+
+### Traiter un message en file d'erreurs
+
+1. Console RabbitMQ (<http://localhost:15670>), onglet *Queues*, file `<file>.dead-letter`,
+   *Get messages* avec *Ack mode* « Nack message requeue true » : lire le message sans le
+   retirer. L'en-tête `x-death` donne la file d'origine et la raison du refus. La raison
+   détaillée est dans le log `ERROR` du service (même `id` d'événement).
+2. Corriger la cause : bogue du consommateur (correctif déployé), contrat non respecté par le
+   producteur (à corriger chez lui), donnée incohérente.
+3. Rejouer : *Publish message* sur l'exchange `goodfood.events` avec la même clé de routage
+   (le `type`), les mêmes propriétés et le même corps. Rejouer est sans risque : le
+   traitement est idempotent.
+4. Retirer le message de la file d'erreurs (*Get messages*, *Ack mode* « Ack message
+   requeue false »). L'alerte s'éteint.
+
+Un message qui n'a pas à être traité (événement de test, doublon d'un message déjà rejoué)
+est simplement retiré (étape 4).
 
 ## Catalogue
 

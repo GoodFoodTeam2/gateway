@@ -1,0 +1,91 @@
+# Tests des règles d'alerte de l'Event Bus (promtool test rules), lancés en CI :
+#   promtool test rules monitoring/alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: Event Bus injoignable
+    interval: 15s
+    input_series:
+      - series: 'up{job="event-bus", instance="event-bus:15692"}'
+        values: '1 0x8'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: EventBusIndisponible
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: EventBusIndisponible
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: event-bus
+              instance: event-bus:15692
+            exp_annotations:
+              summary: L'Event Bus (RabbitMQ) ne répond plus
+              description: >-
+                event-bus:15692 injoignable depuis plus d'une minute. Les événements attendent
+                dans l'outbox des producteurs et seront publiés à son retour.
+
+  - name: Message refusé en file d'erreurs, file de service vide ignorée
+    interval: 15s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages{queue="reporting.activity-events.dead-letter", vhost="/"}'
+        values: '0 1x8'
+      - series: 'rabbitmq_detailed_queue_messages{queue="reporting.activity-events", vhost="/"}'
+        values: '3x8'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MessagesEnFileDErreurs
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              queue: reporting.activity-events.dead-letter
+              vhost: /
+            exp_annotations:
+              summary: 1 message(s) dans reporting.activity-events.dead-letter
+              description: >-
+                Messages refusés par le consommateur, à examiner dans la console RabbitMQ.
+                La raison est dans les logs ERROR du service.
+
+  - name: Consommateur absent sur une file de service, pas sur une file d'erreurs
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_consumers{queue="delivery.order-events", vhost="/"}'
+        values: '1 0x8'
+      - series: 'rabbitmq_detailed_queue_consumers{queue="delivery.order-events.dead-letter", vhost="/"}'
+        values: '0x8'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ConsommateurAbsent
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: ConsommateurAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              queue: delivery.order-events
+              vhost: /
+            exp_annotations:
+              summary: Aucun consommateur sur delivery.order-events
+              description: Le service propriétaire de la file ne consomme plus depuis 5 minutes.
+
+  - name: File de service en retard au-delà de 100 messages
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{queue="delivery.order-events", vhost="/"}'
+        values: '150x15'
+      - series: 'rabbitmq_detailed_queue_messages_ready{queue="reporting.activity-events", vhost="/"}'
+        values: '50x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FileEnRetard
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              queue: delivery.order-events
+              vhost: /
+            exp_annotations:
+              summary: 150 message(s) en attente dans delivery.order-events
+              description: Plus de 100 messages en attente depuis 10 minutes.

@@ -10,3 +10,13 @@ scrape_configs:
   - job_name: kong
     static_configs:
       - targets: ['kong:8100']
+
+  # Event Bus (SCRUM-111) : plugin rabbitmq_prometheus, port 15692 interne au réseau goodfood
+  # (jamais publié sur l'hôte). Métriques par file (messages, consommateurs) : familles
+  # demandées à /metrics/detailed, peu nombreuses pour un petit nombre de files.
+  - job_name: event-bus
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics, queue_consumer_count]
+    static_configs:
+      - targets: ['event-bus:15692']

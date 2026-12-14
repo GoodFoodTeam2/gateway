@@ -8,7 +8,7 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 de données. Toute la configuration est dans [`kong.yml`](kong.yml) ; lancement, routes et
 réseau : [README.md](README.md). Fait : SCRUM-108 (routage, CORS), SCRUM-109 (jetons, rôles,
 limitation de débit, journalisation), SCRUM-127 (métriques, alertes), SCRUM-126 (résilience), SCRUM-110 (Event Bus commun et
-catalogue des événements, [`docs/EVENTS.md`](docs/EVENTS.md)). Format des jetons fixé par l'Auth (SCRUM-93) : JWT HS256,
+catalogue des événements, [`docs/EVENTS.md`](docs/EVENTS.md)), SCRUM-111 (fiabilité, supervision du bus). Format des jetons fixé par l'Auth (SCRUM-93) : JWT HS256,
 `iss` `GoodFood.Auth`, `aud` `GoodFood.Services`, `sub`, `role` (`Client`, `Franchise`, `Admin`,
 `Courier`, `InternalService`), `restaurant_id` pour un franchisé.
 
@@ -76,6 +76,11 @@ catalogue des événements, [`docs/EVENTS.md`](docs/EVENTS.md)). Format des jeto
   et ses files. `docs/EVENTS.md` est le contrat commun : tout nouvel événement, champ ou
   consommateur y est décrit avant d'être codé dans les services. Vérifié par
   `tests/event-bus.sh` (API HTTP de gestion, curl).
+- Supervision du bus (SCRUM-111) : job Prometheus `event-bus` sur `/metrics/detailed`
+  (familles `queue_coarse_metrics`, `queue_consumer_count`), port 15692 jamais publié. Alertes
+  du groupe `goodfood-event-bus` testées par `promtool test rules monitoring/alerts.test.yml`
+  (annotations comprises) ; toute alerte ajoutée a son test. Noms des métriques vérifiés sur
+  un vrai RabbitMQ par `tests/event-bus.sh`.
 - Les microservices vérifient encore eux-mêmes les jetons et les droits fins (un client ne
   voit que ses données, un franchisé que son restaurant) : Kong ne remplace pas ces contrôles.
 
