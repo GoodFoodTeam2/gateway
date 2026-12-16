@@ -71,6 +71,7 @@ delivery.order-events.dead-letter      │ refus                            │
 
 | File | Service | Types reçus |
 | --- | --- | --- |
+| `order.delivery-events` | Commande | `delivery.status_changed` |
 | `delivery.order-events` | Livraison | `order.created`, `order.status_changed` |
 | `reporting.activity-events` | Reporting | `order.created`, `order.status_changed`, `payment.accepted`, `payment.refused`, `payment.refunded`, `delivery.status_changed` |
 
@@ -241,7 +242,7 @@ est simplement retiré (étape 4).
 | [`payment.accepted`](#payment) | 1 | Commande | Reporting | le prestataire accepte un paiement |
 | [`payment.refused`](#payment) | 1 | Commande | Reporting | le prestataire refuse un paiement (le client peut réessayer) |
 | [`payment.refunded`](#payment) | 1 | Commande | Reporting | un paiement est remboursé |
-| [`delivery.status_changed`](#deliverystatus_changed) | 1 | Livraison | Reporting | à chaque changement de statut d'une livraison, sauf la création |
+| [`delivery.status_changed`](#deliverystatus_changed) | 1 | Livraison | Commande, Reporting | à chaque changement de statut d'une livraison, sauf la création |
 
 Le Catalogue et l'Auth ne publient ni ne consomment d'événement aujourd'hui.
 
@@ -303,9 +304,11 @@ création (`pending_payment`) n'est pas publiée : elle découle de `order.creat
 | `changedAt` | date | changement de statut |
 | `reason` | chaîne | raison d'un échec, obligatoire pour `failed`, absente sinon (texte libre : ne pas le copier) |
 
-Proposé, pas encore codé : la Commande consommerait `delivery.status_changed` (file
-`order.delivery-events`) pour le suivi et les réclamations (voir `delivery/docs/EVENTS.md`,
-SCRUM-104).
+La Commande consomme `delivery.status_changed` sur `order.delivery-events`. Pour
+`to = delivered`, elle fait passer la commande correspondante de `completed` à
+`delivered`, avec la date `changedAt`. Ce changement est une projection de la livraison
+et n’émet pas de nouvel `order.status_changed`. Le Reporting continue de traiter
+l’événement publié par la Livraison.
 
 ## Modules de référence par langage
 
