@@ -261,7 +261,7 @@ Source `order-service`. Code : `orderCreatedPayload` (`order/src/orders/order-ev
 | `items[]` | liste | `productId`, `name`, `quantity` (> 0), `unitPriceCents`, `lineTotalCents`, `choices[]` (`optionLabel`, `label` : choix du client pour les options du produit) |
 | `promotions[]` | liste | `promotionId`, `code`, `type`, `discountCents` |
 | `delivery.requestedAt` | date ou `null` | début du créneau choisi ; `null` : dès que possible |
-| `delivery.address` | objet | `line1`, `line2`, `postalCode`, `city`, `countryIsoCode`, `instructions` — **donnée personnelle** |
+| `delivery.address` | objet | `line1`, `line2`, `postalCode`, `city`, `countryIsoCode`, `instructions`, `latitude` et `longitude` (paire facultative, degrés décimaux) — **donnée personnelle** |
 | `delivery.contact` | objet | `firstName`, `lastName`, `phone` — **donnée personnelle** |
 
 ### `order.status_changed`
