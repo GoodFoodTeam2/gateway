@@ -1,0 +1,22 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  # Kong : port d'état interne (KONG_STATUS_LISTEN), alias kong sur le réseau goodfood
+  - job_name: kong
+    static_configs:
+      - targets: ['kong:8100']
+
+  # Event Bus (SCRUM-111) : plugin rabbitmq_prometheus, port 15692 interne au réseau goodfood
+  # (jamais publié sur l'hôte). Métriques par file (messages, consommateurs) : familles
+  # demandées à /metrics/detailed, peu nombreuses pour un petit nombre de files.
+  - job_name: event-bus
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics, queue_consumer_count]
+    static_configs:
+      - targets: ['event-bus:15692']

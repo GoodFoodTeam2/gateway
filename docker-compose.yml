@@ -1,0 +1,84 @@
+name: goodfood-gateway
+
+services:
+  kong:
+    image: kong:3.9.1
+    # Ajoute à kong.yml la clé de vérification des jetons, puis lance Kong (voir le script).
+    entrypoint: ['bash', '/kong/scripts/start-kong.sh']
+    environment:
+      # Mode sans base de données : toute la configuration vient de kong.yml (copie complétée
+      # par scripts/start-kong.sh)
+      KONG_DATABASE: 'off'
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      # Clé de signature des jetons du service Auth (HS256, secret partagé) : même valeur que
+      # JWT_SIGNING_KEY dans le .env du repo auth. Jamais dans le dépôt.
+      GOODFOOD_JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY doit être défini dans .env (même valeur que dans le repo auth)}
+      # Plugins de Kong + plugin maison goodfood-jwt-claims (audience et rôle des jetons)
+      KONG_PLUGINS: bundled,goodfood-jwt-claims
+      KONG_LUA_PACKAGE_PATH: /kong/plugins/?.lua;;
+      # API d'administration désactivée : la configuration ne change que par kong.yml
+      KONG_ADMIN_LISTEN: 'off'
+      # Port d'état (santé et métriques /metrics du plugin prometheus) : réseau Docker
+      # seulement, jamais publié sur l'hôte. Lu par Prometheus (monitoring/).
+      KONG_STATUS_LISTEN: 0.0.0.0:8100
+      # Journal des requêtes en JSON par le plugin file-log (kong.yml) : journal d'accès nginx
+      # désactivé pour ne pas écrire chaque requête deux fois.
+      KONG_PROXY_ACCESS_LOG: 'off'
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      # En-têtes ajoutés aux réponses : seulement l'identifiant de requête. Pas de
+      # `Server: kong/3.9.1` ni de `Via` : la version de Kong n'est pas divulguée.
+      KONG_HEADERS: X-Kong-Request-Id
+      # Noms des microservices résolus par le DNS de Docker, gardés en cache 10 s au plus
+      # (au lieu de 600 s) : un conteneur recréé avec une autre adresse IP est vite retrouvé.
+      KONG_DNS_VALID_TTL: 10
+    volumes:
+      - ./kong.yml:/kong/kong.yml:ro
+      - ./plugins:/kong/plugins:ro
+      - ./scripts:/kong/scripts:ro
+    ports:
+      - '${KONG_PROXY_EXPOSED_PORT:-8000}:8000'
+    networks:
+      - goodfood
+    healthcheck:
+      test: ['CMD', 'kong', 'health']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Event Bus commun (SCRUM-110) : RabbitMQ partagé par les microservices, exchange
+  # goodfood.events. Conventions et catalogue des événements : docs/EVENTS.md.
+  # Alias event-bus (et non rabbitmq) : chaque dépôt de service garde son propre RabbitMQ
+  # nommé rabbitmq pour travailler seul ; deux hôtes rabbitmq seraient ambigus pour l'API.
+  event-bus:
+    image: rabbitmq:4.2.1-management-alpine
+    hostname: event-bus
+    environment:
+      # Identifiants de développement local (valeurs par défaut publiques, pas des secrets)
+      RABBITMQ_DEFAULT_USER: ${EVENT_BUS_USER:-goodfood}
+      RABBITMQ_DEFAULT_PASS: ${EVENT_BUS_PASSWORD:-goodfood}
+    ports:
+      # 5672 à 5674 sont pris par les RabbitMQ de la Commande, de la Livraison et du Reporting
+      - '${EVENT_BUS_EXPOSED_PORT:-5670}:5672'
+      - '${EVENT_BUS_MANAGEMENT_EXPOSED_PORT:-15670}:15672'
+    volumes:
+      # Messages persistants et files durables conservés d'un redémarrage à l'autre
+      - event-bus-data:/var/lib/rabbitmq
+    networks:
+      goodfood:
+        aliases:
+          - event-bus
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'check_port_connectivity']
+      interval: 5s
+      timeout: 10s
+      retries: 24
+
+volumes:
+  event-bus-data:
+
+# Réseau partagé par les microservices GoodFood : chaque dépôt le déclare sous le même nom
+# et y rattache son API avec un alias (catalogue, order, delivery...). Créé par le premier
+# projet démarré, quel qu'il soit.
+networks:
+  goodfood:
+    name: goodfood
