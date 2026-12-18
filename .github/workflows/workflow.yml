@@ -52,7 +52,20 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Build de la passerelle
+        run: docker build --pull -t goodfood-gateway:ci .
+
+      - name: Audit de l’image Kong
+        run: |
+          docker save goodfood-gateway:ci -o "$RUNNER_TEMP/gateway.tar"
+          docker run --rm -v "$RUNNER_TEMP/gateway.tar:/scan/gateway.tar:ro" \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /scan/gateway.tar --scanners vuln --no-progress \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
       - name: Run smoke tests
+        env:
+          KONG_TEST_IMAGE: goodfood-gateway:ci
         run: ./tests/smoke.sh
 
   # Démarre l'Event Bus commun (RabbitMQ) et vérifie la topologie de docs/EVENTS.md :

@@ -209,22 +209,20 @@ d'accès nginx est désactivé pour ne pas écrire chaque requête deux fois.
 
 ```json
 {"route":"delivery","service":"delivery","client_ip":"192.168.65.1",
- "request":{"id":"2a76...ca53","method":"GET","uri":"/delivery/v1/health","url":"...","querystring":{},
-            "headers":{"host":"...","user-agent":"...","accept":"*/*"},"size":197},
- "upstream_uri":"/v1/health","upstream_status":"200","source":"upstream",
- "response":{"status":200,"size":916,"headers":{...}},
+ "request":{"id":"2a76...ca53","method":"GET","uri":"/delivery/v1/health","size":197},
+ "upstream_status":"200","source":"upstream",
+ "response":{"status":200,"size":916},
  "latencies":{"request":3,"kong":2,"proxy":1,"receive":0},"started_at":1795170332769}
 ```
 
 - **Traçabilité (ENF-11)** : `request.id` est aussi envoyé au microservice et au client dans
   l'en-tête `X-Kong-Request-Id`. Les microservices peuvent l'écrire dans leurs propres logs
   pour relier les deux journaux ; un utilisateur peut le citer en cas de problème.
-- **Données sensibles (ENF-05)** : `Authorization`, `Cookie`, `X-Api-Key` et `Set-Cookie`
-  sont retirés du journal. (Kong masque déjà `Authorization` par défaut, mais écrit les
-  cookies en clair.) L'identifiant de l'utilisateur (`sub`) n'est jamais écrit, ni le
-  consommateur Kong (toujours `goodfood-auth`). Un jeton placé par erreur dans l'URL (refusé)
-  y figurerait : ne jamais le mettre dans l'URL. L'adresse IP du client reste journalisée (sécurité, limite de débit) :
-  durée de conservation à fixer avec l'hébergement.
+- **Données sensibles (ENF-05)** : les en-têtes HTTP et les paramètres d’URL sont retirés
+  du journal JSON. Le chemin de la requête, le statut, l’identifiant de requête et l’adresse
+  IP restent disponibles pour diagnostiquer les erreurs. Éviter les secrets dans les chemins.
+- **Taille des requêtes** : Kong rejette les corps de plus de 2 Mio. La limite tient compte
+  du fichier CSV de 1 Mo du Catalogue et de son enveloppe multipart.
 - `route` et `service` sont réduits à leur nom pour garder des lignes courtes.
 - Les réponses n'indiquent plus la version de Kong (`Server`, `Via`) : seul
   `X-Kong-Request-Id` est ajouté (`KONG_HEADERS`).
