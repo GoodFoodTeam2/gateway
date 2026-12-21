@@ -6,9 +6,6 @@ on:
       - main
       - develop
   pull_request:
-    branches:
-      - main
-      - develop
 
 jobs:
   # Vérifie que kong.yml est accepté par Kong (syntaxe, schéma des entités et des plugins,
@@ -52,7 +49,20 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Build de la passerelle
+        run: docker build --pull -t goodfood-gateway:ci .
+
+      - name: Audit de l’image Kong
+        run: |
+          docker save goodfood-gateway:ci -o "$RUNNER_TEMP/gateway.tar"
+          docker run --rm -v "$RUNNER_TEMP/gateway.tar:/scan/gateway.tar:ro" \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /scan/gateway.tar --scanners vuln --no-progress \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
       - name: Run smoke tests
+        env:
+          KONG_TEST_IMAGE: goodfood-gateway:ci
         run: ./tests/smoke.sh
 
   # Démarre l'Event Bus commun (RabbitMQ) et vérifie la topologie de docs/EVENTS.md :
@@ -66,3 +76,33 @@ jobs:
 
       - name: Run event bus tests
         run: ./tests/event-bus.sh
+
+  sonarqube:
+    name: SonarQube Quality Gate
+    if: >-
+      (github.ref == 'refs/heads/main' && github.event_name != 'pull_request')
+      || (github.event_name == 'pull_request'
+      && (github.base_ref == 'main' || vars.SONAR_ANALYZE_OTHER_PR_TARGETS == 'true'))
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Obtenir un jeton temporaire SonarQube
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        id: sonar_auth
+        with:
+          export-env: false
+      - name: Analyser le code et vérifier le Quality Gate
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+          SONAR_TOKEN: ${{ steps.sonar_auth.outputs.sonar-token }}
+        with:
+          args: >-
+            -Dsonar.organization=${{ steps.sonar_auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key }}
+            -Dsonar.qualitygate.wait=${{ github.event_name == 'pull_request' }}

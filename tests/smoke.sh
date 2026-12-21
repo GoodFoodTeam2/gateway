@@ -140,6 +140,11 @@ for svc in auth catalogue order delivery reporting; do
   expect_line "/${svc}/v1/health : Host ${svc}:<port>, comme sans upstream" "^Host: ${svc}:[0-9]+$"
 done
 
+echo "Limite du corps HTTP"
+response="$(head -c 2097153 /dev/zero | curl -s -i --max-time 5 \
+  -H 'Expect:' -X POST "${BASE}/order/v1/payments/webhook" --data-binary @-)"
+expect_status "requête supérieure à 2 Mio refusée par Kong" 413
+
 echo "Chemin et paramètres conservés"
 request "${BASE}/catalogue/v1/restaurants/abc/products?page=2&limit=10"
 expect_line "chemin complet et query string transmis" "^GET /v1/restaurants/abc/products\?page=2&limit=10 HTTP"
@@ -524,17 +529,18 @@ log_line() {
   printf '%s' "$line"
 }
 
-request -D - -o /dev/null "${BASE}/delivery/v1/deliveries/abc?page=2" \
+request -D - -o /dev/null "${BASE}/delivery/v1/deliveries/abc?page=2&private=parametre-secret-du-test" \
   -H "Authorization: Bearer ${CLIENT}" \
   -H 'Cookie: session=cookie-secret-du-test' \
-  -H 'X-Api-Key: cle-secrete-du-test'
+  -H 'X-Api-Key: cle-secrete-du-test' \
+  -H 'Stripe-Signature: signature-secrete-du-test'
 request_id="$(printf '%s' "$response" | tr -d '\r' | sed -n 's/^X-Kong-Request-Id: //Ip')"
 response="$(log_line "$request_id")"
 expect_line "une ligne JSON par requête, avec son identifiant" "^\{.*\"id\":\"${request_id}\""
 expect_line "route journalisée par son nom" "\"route\":\"delivery-deliveries\""
 expect_line "service journalisé par son nom" "\"service\":\"delivery-deliveries\""
 expect_line "statut journalisé" "\"status\":200"
-expect_line "chemin transmis journalisé" "\"upstream_uri\":\"\\\\?/v1\\\\?/deliveries\\\\?/abc\?page=2\""
+expect_line "chemin sans paramètres journalisé" '"uri":"\\?/delivery\\?/v1\\?/deliveries\\?/abc"'
 expect_line "adresse IP du client journalisée" "\"client_ip\":\"[0-9a-f.:]+\""
 expect_no_line "en-tête Authorization retiré du journal (pas seulement masqué)" "\"authorization\":"
 expect_no_line "en-tête Cookie retiré du journal" "\"cookie\":"
@@ -545,6 +551,8 @@ expect_no_line "jeton jamais journalisé (Authorization)" "${CLIENT##*.}"
 expect_no_line "identifiant de l'utilisateur (sub) jamais journalisé" "${CLIENT_ID}"
 expect_no_line "cookies jamais journalisés" "cookie-secret-du-test"
 expect_no_line "clé d'API jamais journalisée" "cle-secrete-du-test"
+expect_no_line "signature Stripe jamais journalisée" "signature-secrete-du-test"
+expect_no_line "paramètre sensible jamais journalisé" "parametre-secret-du-test"
 expect_no_line "clé de signature des jetons jamais journalisée" "${JWT_SIGNING_KEY}"
 expect_line "429 journalisés avec leur route" "\"route\":\"auth-writes\".*\"status\":429|\"status\":429.*\"route\":\"auth-writes\""
 expect_line "401 journalisés avec leur route" "\"route\":\"order\".*\"status\":401|\"status\":401.*\"route\":\"order\""

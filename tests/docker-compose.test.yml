@@ -12,6 +12,7 @@ x-echo: &echo
 
 services:
   kong:
+    image: ${KONG_TEST_IMAGE:-kong:3.9.1}
     ports: !override
       - '${KONG_TEST_PORT:-18000}:8000'
 

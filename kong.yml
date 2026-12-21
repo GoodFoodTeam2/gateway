@@ -460,6 +460,13 @@ services:
         strip_path: true
 
 plugins:
+  # Le plus gros fichier accepté par le Catalogue fait 1 Mo (CSV).
+  # La limite globale garde une marge pour le multipart et les webhooks.
+  - name: request-size-limiting
+    config:
+      allowed_payload_size: 2
+      size_unit: megabytes
+
   # CORS pour les clients web (front-web, front-admin). L'application mobile n'en a pas besoin.
   # Les microservices n'activent pas le CORS eux-mêmes : en-têtes posés une seule fois, ici.
   # Authentification par en-tête Authorization (Bearer), pas par cookie : credentials à false.
@@ -504,8 +511,8 @@ plugins:
 
   # Journal des requêtes (ENF-11) : une ligne JSON par requête sur la sortie standard du
   # conteneur (route, service, statut, durées, IP, identifiant de requête request.id).
-  # Données sensibles retirées (ENF-05) : jeton, cookies et clé d'API ne sont jamais écrits.
-  # (Kong masque déjà Authorization en « REDACTED », mais écrit les cookies en clair.)
+  # Données sensibles retirées (ENF-05) : en-têtes et paramètres de requête.
+  # Le chemin est conservé sans sa chaîne de requête.
   # Route et service réduits à leur nom (et non toute leur configuration) pour des lignes courtes.
   # Consommateur et identifiant retirés : toujours goodfood-auth, sans intérêt.
   # Métriques (SCRUM-127) au format Prometheus : requêtes par service, route et statut,
@@ -533,7 +540,9 @@ plugins:
         tries: return nil
         consumer: return nil
         authenticated_entity: return nil
-        request.headers.authorization: return nil
-        request.headers.cookie: return nil
-        request.headers.x-api-key: return nil
-        response.headers.set-cookie: return nil
+        request.headers: return nil
+        request.querystring: return nil
+        request.url: return nil
+        request.uri: return kong.request.get_path()
+        response.headers: return nil
+        upstream_uri: return nil
